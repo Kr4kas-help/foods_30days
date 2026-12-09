@@ -400,7 +400,7 @@ async function magnitSearch(query) {
         const price = kop(it.price);
         if (!price) continue;
         // "По карте": the shop shows the loyalty-card price only, the everyday one is not published
-        if ((Array.isArray(it.badges) ? it.badges : []).some((b) => b && (String(b.id) === '3' || /^(цена\s+)?по карте$/i.test(String(b.text || '').trim())))) { cardOnly.push(it.name); continue; }
+        if ((Array.isArray(it.badges) ? it.badges : []).some((b) => b && (String(b.id) === '3' || /по карте/i.test(String(b.text || ''))))) { cardOnly.push(it.name); continue; }
         const w = it.weighted && it.weighted.isWeighted ? it.weighted : null;
         cands.push({
           name: it.name || '',
@@ -550,13 +550,21 @@ function collect(node, out, depth = 0) {
 function vkusvillItems(data) {
   const items = data && data.data && Array.isArray(data.data.items) ? data.data.items : Array.isArray(data && data.items) ? data.items : [];
   const out = [];
+  const infos = [];
   for (const it of items) {
     if (!it || typeof it !== 'object') continue;
     const name = typeof it.name === 'string' ? it.name : '';
     const pr = it.price && typeof it.price === 'object' ? it.price : null;
-    const price = pr ? num(pr.current != null ? pr.current : pr.value) : num(it.price);
+    let price = pr ? num(pr.current != null ? pr.current : pr.value) : num(it.price);
+    let old = (pr ? num(pr.old) : 0) || 0;
+    // "По карте лояльности": current is the card price, the everyday one is the crossed-out price
+    const info = pr && typeof pr.discount_info === 'string' ? pr.discount_info : '';
+    if (info) infos.push(info);
+    if (/карт/i.test(info)) {
+      price = old >= price ? old : null;
+      old = 0;
+    }
     if (!name || !(price > 0)) continue;
-    const old = (pr ? num(pr.old) : 0) || 0;
     const w = it.weight && typeof it.weight === 'object' ? it.weight : null;
     let size = '';
     if (w && Number(w.value) > 0) {
@@ -577,6 +585,7 @@ function vkusvillItems(data) {
       url: typeof it.url === 'string' ? it.url : '',
     });
   }
+  out.discounts = [...new Set(infos)]; // what the chain says about its discounts (diagnostics)
   return out;
 }
 
@@ -688,7 +697,8 @@ async function vkusvillSearch(query) {
     r = await vkusvillCall(query);
   }
   let cands = r.status === 200 ? parseMcp(r.text) : [];
-  const attempts = [{ url, kind: 'mcp', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, note: r.status !== 200 ? r.text.slice(0, 300) : (cands.length ? '' : r.text.slice(0, 300)), raw: r.status === 200 ? mcpRaw(r.text) : '' }];
+  const discounts = Array.isArray(cands.discounts) ? cands.discounts : [];
+  const attempts = [{ url, kind: 'mcp', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, note: r.status !== 200 ? r.text.slice(0, 300) : (cands.length ? '' : r.text.slice(0, 300)), ...(discounts.length ? { discounts } : {}), raw: r.status === 200 ? mcpRaw(r.text) : '' }];
   if (!cands.length && r.status === 200) {
     // fall back to the public search page (JSON-LD / __NEXT_DATA__)
     const page = `https://vkusvill.ru/search/?q=${encodeURIComponent(query)}`;
