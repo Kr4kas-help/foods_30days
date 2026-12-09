@@ -619,7 +619,7 @@ function viewShop() {
               <span class="item__check">${CHECKED[it.product] ? '✓' : ''}</span>
               <span class="item__ico">${it.emoji}</span>
               <span class="grow">
-                <span class="item__name">${esc(it.name)} ${it.live ? '<span class="badge-live" title="Цена с сайта сети"></span>' : ''}</span>
+                <span class="item__name">${esc(it.name)} ${it.live ? `<span class="badge-live" title="${esc(liveTitle(it.product))}"></span>` : ''}</span>
                 <span class="item__qty">${qtyText(it.qty, it.unit)} × ${rub(it.unit_price)}</span>
               </span>
               <span class="item__price">${rub(it.price)}${it.old_unit_price > it.unit_price ? `<s>${rub(it.old_unit_price * it.qty)}</s>` : ''}</span>
@@ -637,6 +637,11 @@ function viewShop() {
         </div>
       </div>
     </section>`;
+}
+// what exactly was found on the store's site for a catalogue product
+function liveTitle(id) {
+  const nm = PRICE.names && PRICE.names[id];
+  return nm ? `Цена с сайта сети: ${nm}` : 'Цена с сайта сети';
 }
 function pantryName(id) {
   const st = META.steps.find((s) => s.id === 'pantry');
@@ -962,16 +967,26 @@ async function refreshPrices(ids, opts = {}) {
     const res = await fetch(`/api/prices?${qs}`, { signal: ctl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    const overrides = {};
-    let live = 0;
+    // checking one product (opts.merge) keeps the prices already loaded for the others
+    const overrides = opts.merge ? { ...(PRICE.overrides || {}) } : {};
+    const names = opts.merge ? { ...(PRICE.names || {}) } : {};
     for (const it of data.items || []) {
-      if (it.live && it.price > 0) { overrides[it.id] = { price: it.price, old: it.old || 0 }; live++; }
+      if (it.live && it.price > 0) { overrides[it.id] = { price: it.price, old: it.old || 0 }; names[it.id] = it.name; }
+      else { delete overrides[it.id]; delete names[it.id]; }
     }
     eng.set_prices(JSON.stringify(overrides));
-    PRICE = { state: live ? 'live' : 'model', live, total: (data.items || []).length, store: sid, updated: data.updated, reason: live ? '' : data.reason || 'unreachable' };
+    const live = Object.keys(overrides).length;
+    PRICE = {
+      state: live ? 'live' : 'model', live, store: sid, updated: data.updated, overrides, names,
+      total: opts.merge ? Math.max(PRICE.total || 0, (data.items || []).length) : (data.items || []).length,
+      reason: live ? '' : data.reason || 'unreachable',
+    };
   } catch (e) {
     console.warn('prices:', e);
-    PRICE = { ...PRICE, state: 'model', live: 0, reason: 'unreachable' };
+    // a failed full refresh must not leave the prices of another store in the plan
+    if (!opts.merge) { eng.set_prices('{}'); PRICE = { ...PRICE, overrides: {}, names: {} }; }
+    const live = Object.keys(PRICE.overrides || {}).length;
+    PRICE = { ...PRICE, state: live ? 'live' : 'model', live, reason: 'unreachable' };
   } finally {
     clearTimeout(timer);
   }
@@ -1143,9 +1158,13 @@ const ACTIONS = {
     if (again && pos !== null) { again.focus(); again.setSelectionRange(pos, pos); }
   },
   'price-one'(el) {
-    const row = (MATRIX || []).find((p) => p.id === el.dataset.id);
-    refreshPrices([el.dataset.id]).then(() => {
-      toast(`Проверили «${row ? row.name : ''}» на сайте «${storeName()}»`);
+    const id = el.dataset.id;
+    const row = (MATRIX || []).find((p) => p.id === id);
+    refreshPrices([id], { merge: true }).then(() => {
+      const nm = PRICE.names && PRICE.names[id];
+      const price = PRICE.overrides && PRICE.overrides[id];
+      if (nm && price) toast(`${row ? row.name : ''}: ${nm} — ${rub(price.price)}`);
+      else toast(`${NO_LIVE[PRICE.reason] || NO_LIVE.unreachable} — цена по каталогу`);
     });
   },
   'edit-quiz'() { SCREEN = 'quiz'; ANIMATE_STEP = true; render(); window.scrollTo({ top: 0 }); },

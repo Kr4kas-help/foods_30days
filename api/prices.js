@@ -37,7 +37,7 @@ const SPEC = {
   pork: { q: ['Свинина'], unit: 'кг', base: 320, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', ...MEAT_NEG] },
   beef: { q: ['Говядина'], unit: 'кг', base: 700, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', 'ростбиф', 'язык', 'печень', 'сердц', 'легкое', 'рубец', 'хвост', 'кость', ...MEAT_NEG] },
   mince: { q: ['Фарш'], unit: 'кг', base: 400, neg: ['полуфабрикат', 'запечен', 'гриль', 'деликатес'] },
-  turkey: { q: ['Филе индейки', 'Индейка'], unit: 'кг', base: 450, neg: ['полуфабрикат', 'запечен', 'гриль', 'деликатес', 'бедро', 'голень', 'крыл', ...MEAT_NEG] },
+  turkey: { q: ['Филе индейки', 'Индейка'], unit: 'кг', base: 450, neg: ['полуфабрикат', 'запечен', 'гриль', 'деликатес', 'бедро', 'голень', 'крыл', 'печень', 'сердц', 'желуд', ...MEAT_NEG] },
   whitefish: { q: ['Треска'], unit: 'кг', base: 450, neg: ['икра', 'молок', 'стейк', 'котлет', 'наггетс', 'полуфабрикат', 'тресков'] },
   eggs: { q: ['Яйца куриные'], unit: 'уп', base: 90, pack: [10, 'шт'], neg: ['перепелин', 'утин', 'гусин', 'индюш', 'страус', 'крашен', 'пасхальн', 'яичн', 'омлет', 'меланж', 'белок', 'желток'] },
   milk: { q: ['Молоко'], unit: 'л', base: 80 },
@@ -69,10 +69,10 @@ const SPEC = {
   chili: { q: ['Перец острый', 'Перец чили'], unit: 'шт', base: 30, piece: 40, neg: ['молотый', 'халапеньо', 'черный', 'чёрный', 'паприка', 'болгарск', 'сладк'] },
   rice: { q: ['Рис'], unit: 'кг', base: 90, neg: ['ризотто', 'паэлья', 'суши', 'ролл'] },
   pasta: { q: ['Макароны'], unit: 'кг', base: 90, neg: ['лазанья'] },
-  buckwheat: { q: ['Гречка'], unit: 'кг', base: 90 },
+  buckwheat: { q: ['Гречка'], unit: 'кг', keep: ['гречнев'], base: 90 },
   oatmeal: { q: ['Овсяные хлопья', 'Геркулес'], unit: 'кг', base: 100, neg: ['отруб'] },
   flour: { q: ['Мука'], unit: 'кг', base: 70, neg: ['спагетти', 'макарон', 'панировк'] },
-  bread: { q: ['Хлеб'], unit: 'шт', base: 50, can: true, neg: ['булочк', 'булка', 'багет', 'лаваш', 'лепешк', 'пит', 'тортилья', 'крендел', 'сушки', 'баранки', 'бублик'] },
+  bread: { q: ['Хлеб'], unit: 'шт', base: 50, can: true, keep: ['нарезк'], neg: ['булочк', 'булка', 'багет', 'лаваш', 'лепешк', 'пит', 'тортилья', 'крендел', 'сушки', 'баранки', 'бублик'] },
   sugar: { q: ['Сахар'], unit: 'кг', base: 80, neg: ['подсласт', 'сахарозам', 'тростников', 'коричнев', 'бурый', 'пудра', 'рафинад', 'палочк', 'тростник'] },
   salt: { q: ['Соль'], unit: 'шт', base: 30, can: true, neg: ['морская', 'крупн', 'мелк', 'помол', 'чеснок', 'перец', 'травы', 'лавров'] },
   oil: { q: ['Масло растительное', 'Масло подсолнечное'], unit: 'л', base: 120, neg: ['сливочн', 'гхи', 'кунжут', 'льнян', 'коноплян', 'тыквен', 'арахисов', 'грецк', 'авокадо', 'жожоба', 'касторов', 'вазелин', 'машин', 'моторн', 'смазк', 'оливков', 'жир='] },
@@ -80,7 +80,7 @@ const SPEC = {
   coffee: { q: ['Кофе'], unit: 'уп', base: 250, pack: [250, 'г'], neg: ['кофемашин', 'кофемолк', 'турк', 'джезв', 'гейзер', 'капучинатор', 'чашк', 'кружк', 'посуд', 'подарочн'] },
   beans: { q: ['Фасоль'], unit: 'г', base: 0.3, neg: ['стручков', 'зелен', 'пятнист'] },
   lentil: { q: ['Чечевица'], unit: 'г', base: 0.25 },
-  cannedtomato: { q: ['Томаты в собственном соку', 'Томаты консервированные'], unit: 'шт', base: 80, can: true, neg: ['очищен', 'резан', 'измельч'] },
+  cannedtomato: { q: ['Томаты в собственном соку', 'Томаты в томатном соке', 'Томаты консервированные'], unit: 'шт', base: 80, can: true, neg: ['резан', 'измельч'] },
   sausage: { q: ['Сосиски'], unit: 'уп', base: 180, pack: [400, 'г'], neg: ['гриль', 'запечен'] },
   honey: { q: ['Мёд'], unit: 'уп', base: 200, pack: [200, 'г'], neg: ['сотов', 'подарочн'] },
   herring: { q: ['Сельдь', 'Селёдка'], unit: 'шт', base: 150, piece: 300, keep: ['солен', 'малосол', 'слабосол', 'нарезк'], neg: ['икра', 'молок', 'шпрот', 'кильк', 'сардин', 'скумбр', 'лосос', 'семга', 'форел', 'тунец', 'треск', 'минтай', 'хек', 'пресерв'] },
@@ -196,14 +196,16 @@ function num(v) {
   return Number.isFinite(n) ? n : null;
 }
 const kop = (v) => { const n = num(v); return n === null || n <= 0 ? null : Math.round(n) / 100; };
-const round2 = (v) => Math.round(v * 100) / 100;
+const round2 = (v) => Math.round((v + 1e-9) * 100) / 100; // +epsilon: 19.99 × 1000 / 400 must round to 49.98, not 49.97
 
 function norm(s) {
   return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/gi, ' ').trim();
 }
-const STEM_FIX = { яйца: 'яйц', яйцо: 'яйц' };
+// a few words change their stem in the shop's wording: "гречка" -> "гречневая"
+const STEM_FIX = { яйца: 'яйц', яйцо: 'яйц', гречка: 'греч', гречневая: 'греч' };
 function stems(query) {
-  return norm(query).split(' ').filter((t) => t.length >= 3).map((t) => STEM_FIX[t] || (t.length > 4 ? t.slice(0, 4) : t));
+  // the soft sign is dropped so that "хлопья" and "хлопьев" share the stem "хлоп"
+  return norm(query).replace(/ь/g, '').split(' ').filter((t) => t.length >= 3).map((t) => STEM_FIX[t] || (t.length > 4 ? t.slice(0, 4) : t));
 }
 function negatives(spec, query) {
   const q = norm(query);
@@ -299,14 +301,13 @@ function filterCands(cands, spec, query) {
   const st = stems(query);
   if (!st.length) return [];
   const neg = negatives(spec, query);
-  const head = st[0];
   const out = [];
   for (const c of cands) {
     if (!(c.price > 0) || c.inStock === false) continue;
     const name = norm(c.name);
     const words = name.split(' ');
     if (!st.every((s) => words.some((w) => w.startsWith(s)))) continue;
-    if (!words.slice(0, 3).some((w) => w.startsWith(head))) continue;
+    if (!st.some((x) => words.slice(0, 3).some((w) => w.startsWith(x)))) continue; // the product must be named at the start
     // a negative with a space is a phrase ("су вид", "в соусе"), the others are word beginnings
     if (neg.some((n) => (n.includes(' ') ? name.includes(n) : n.endsWith('=') ? words.includes(n.slice(0, -1)) : words.some((w) => w.startsWith(n))))) continue;
     const u = toUnit(c, spec);
@@ -390,6 +391,7 @@ async function magnitSearch(query) {
     }),
   });
   const cands = [];
+  const cardOnly = [];
   let all = [];
   if (r.status === 200) {
     try {
@@ -398,7 +400,7 @@ async function magnitSearch(query) {
         const price = kop(it.price);
         if (!price) continue;
         // "По карте": the shop shows the loyalty-card price only, the everyday one is not published
-        if ((Array.isArray(it.badges) ? it.badges : []).some((b) => b && (String(b.id) === '3' || /^(цена\s+)?по карте$/i.test(String(b.text || '').trim())))) continue;
+        if ((Array.isArray(it.badges) ? it.badges : []).some((b) => b && (String(b.id) === '3' || /^(цена\s+)?по карте$/i.test(String(b.text || '').trim())))) { cardOnly.push(it.name); continue; }
         const w = it.weighted && it.weighted.isWeighted ? it.weighted : null;
         cands.push({
           name: it.name || '',
@@ -411,7 +413,7 @@ async function magnitSearch(query) {
       }
     } catch { /* not JSON */ }
   }
-  return { cands, attempts: [{ url, kind: 'json', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, raw: all.length ? JSON.stringify(all[0]).slice(0, RAW_LEN) : '' }] };
+  return { cands, attempts: [{ url, kind: 'json', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, ...(cardOnly.length ? { cardOnly: cardOnly.slice(0, 12) } : {}), raw: all.length ? JSON.stringify(all.slice(0, 3).map((it) => ({ name: it.name, price: it.price, promotion: it.promotion, weighted: it.weighted, quantity: it.quantity, isMissing: it.isMissing, badges: (it.badges || []).map((b) => ({ id: b.id, text: b.text })) }))).slice(0, RAW_LEN) : '' }] };
 }
 
 /** Ашан: POST /v1/search (prices in roubles). */
@@ -627,7 +629,7 @@ function mcpRaw(text) {
     try {
       const data = JSON.parse(c.text);
       const items = data && data.data && Array.isArray(data.data.items) ? data.data.items : Array.isArray(data && data.items) ? data.items : null;
-      if (items && items.length) return JSON.stringify(items[0]).slice(0, RAW_LEN);
+      if (items && items.length) return JSON.stringify(items.slice(0, 10).map((it) => ({ name: it.name, price: it.price, unit: it.unit, weight: it.weight }))).slice(0, RAW_LEN * 2);
     } catch { /* next */ }
   }
   return '';
