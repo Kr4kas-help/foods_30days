@@ -739,8 +739,8 @@ async function vkusvillSearch(query) {
   let cands = r.status === 200 ? parseMcp(r.text) : [];
   const discounts = Array.isArray(cands.discounts) ? cands.discounts : [];
   const attempts = [{ url, kind: 'mcp', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, note: r.status !== 200 ? r.text.slice(0, 300) : (cands.length ? '' : r.text.slice(0, 300)), ...(discounts.length ? { discounts } : {}), raw: r.status === 200 ? mcpRaw(r.text) : '' }];
-  if (!cands.length && r.status === 200) {
-    // fall back to the public search page (JSON-LD / __NEXT_DATA__)
+  if (!cands.length && r.status !== 200) {
+    // the MCP call itself failed: fall back to the public search page (JSON-LD / __NEXT_DATA__)
     const page = `https://vkusvill.ru/search/?q=${encodeURIComponent(query)}`;
     const h = await req(page, { accept: 'text/html,application/xhtml+xml' });
     const out = [];
@@ -950,14 +950,23 @@ export default async function handler(req, res) {
       try { u = new URL(raw); } catch { out.push({ url: raw0, error: 'bad_url' }); continue; }
       if (u.protocol !== 'https:' || !PROBE_HOSTS.has(u.hostname)) { out.push({ url: raw, error: 'host_not_allowed' }); continue; }
       if (u.hostname === 'mcp.vkusvill.ru') {
+        // ?q=творог&mode=full|short|custom&fields=name,price — the official server documents three answer modes
         const q = url.searchParams.get('q') || 'творог';
+        const mode = url.searchParams.get('mode') || 'full';
+        const fields = (url.searchParams.get('fields') || '').split(',').map((x) => x.trim()).filter(Boolean);
+        const t1 = Date.now();
         const r = await req(u.toString(), {
           method: 'POST',
           accept: 'application/json, text/event-stream',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vkusvill_products_search', arguments: { q, mode: 'full', limit: 5, page: 1, vvonly: 0 } } }),
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vkusvill_products_search', arguments: { q, mode, ...(mode === 'custom' && fields.length ? { fields } : {}), limit: 5, page: 1, vvonly: 0 } } }),
         });
-        out.push({ url: u.toString(), status: r.status, type: r.type, bytes: r.text.length, error: r.error, head: r.text.slice(0, 2500) });
+        const h = r.headers;
+        out.push({
+          url: u.toString(), q, mode, fields, status: r.status, type: r.type, bytes: r.text.length, took: Date.now() - t1, error: r.error,
+          rate: h ? { limit: h.get('x-ratelimit-limit'), remaining: h.get('x-ratelimit-remaining'), reset: h.get('x-ratelimit-reset') } : null,
+          head: r.text.slice(0, 2500),
+        });
         continue;
       }
       const r = await req(u.toString(), { accept: 'text/html,application/json;q=0.9,*/*;q=0.8' });
