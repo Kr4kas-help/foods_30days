@@ -18,7 +18,17 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: cargo build
-        run: cargo build --release --target wasm32-unknown-unknown
+        run: |
+          set +e
+          cargo build --release --target wasm32-unknown-unknown --message-format=json > build.jsonl 2> build.stderr
+          code=$?
+          set -e
+          node scripts/ci-diagnostics.mjs build.jsonl
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=cargo build failed::cargo exited with code $code"
+            tail -n 40 build.stderr
+            exit "$code"
+          fi
       - name: wasm-bindgen
         run: |
           set -euo pipefail
