@@ -534,6 +534,40 @@ function collect(node, out, depth = 0) {
   }
 }
 
+/** Items of the VkusVill MCP answer: price.current is the everyday price, unit "кг" means the price is per kilo. */
+function vkusvillItems(data) {
+  const items = data && data.data && Array.isArray(data.data.items) ? data.data.items : Array.isArray(data && data.items) ? data.items : [];
+  const out = [];
+  for (const it of items) {
+    if (!it || typeof it !== 'object') continue;
+    const name = typeof it.name === 'string' ? it.name : '';
+    const pr = it.price && typeof it.price === 'object' ? it.price : null;
+    const price = pr ? num(pr.current != null ? pr.current : pr.value) : num(it.price);
+    if (!name || !(price > 0)) continue;
+    const old = (pr ? num(pr.old) : 0) || 0;
+    const w = it.weight && typeof it.weight === 'object' ? it.weight : null;
+    let size = '';
+    if (w && Number(w.value) > 0) {
+      const v = Number(w.value);
+      const u = String(w.unit || '').toLowerCase();
+      if (u === 'кг') size = `${v * 1000} г`;
+      else if (u === 'г') size = `${v} г`;
+      else if (u === 'л') size = `${v * 1000} мл`;
+      else if (u === 'мл') size = `${v} мл`;
+      else if (u === 'шт') size = `${v} шт`;
+    }
+    out.push({
+      name,
+      size,
+      price,
+      old: old > price ? old : 0,
+      perKg: String(it.unit || '').toLowerCase() === 'кг' ? price : 0,
+      url: typeof it.url === 'string' ? it.url : '',
+    });
+  }
+  return out;
+}
+
 function parseMcp(text) {
   const bodies = [];
   if (/^\s*[{[]/.test(text)) bodies.push(text);
@@ -548,9 +582,13 @@ function parseMcp(text) {
       if (!Array.isArray(content)) continue;
       for (const c of content) {
         if (typeof c.text !== 'string') continue;
-        const out = [];
-        collect(JSON.parse(c.text), out);
+        let data = null;
+        try { data = JSON.parse(c.text); } catch { continue; }
+        const out = vkusvillItems(data);
         if (out.length) return out;
+        const generic = [];
+        collect(data, generic); // the answer changed its shape — take whatever looks like a product
+        if (generic.length) return generic;
       }
     } catch { /* next body */ }
   }
@@ -745,11 +783,11 @@ async function genericSearch(store, query) {
 }
 
 // ------------------------------------------------------------------ lookup
-async function lookup(storeId, id, diag, wantRaw = false) {
+async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
   const store = STORES[storeId];
   const spec = SPEC[id];
   const key = `${storeId}:${id}`;
-  const hit = cache.get(key);
+  const hit = noCache ? null : cache.get(key);
   if (hit && Date.now() - hit.t < CACHE_TTL_MS) return hit.v;
 
   const h = health.get(storeId);
@@ -795,7 +833,7 @@ async function lookup(storeId, id, diag, wantRaw = false) {
       health.set(storeId, { fail, until: fail >= 4 ? Date.now() + 10 * 60 * 1000 : 0 });
     }
   }
-  cache.set(key, { t: Date.now(), v: value });
+  if (!noCache) cache.set(key, { t: Date.now(), v: value });
   return value;
 }
 
@@ -872,7 +910,8 @@ export default async function handler(req, res) {
   const diag = debug ? [] : null;
   const deadline = Date.now() + BUDGET_MS;
   const wantRaw = url.searchParams.get('raw') === '1';
-  const items = await pool(ids, (id) => lookup(storeId, id, diag, wantRaw), deadline);
+  const noCache = url.searchParams.get('fresh') === '1';
+  const items = await pool(ids, (id) => lookup(storeId, id, diag, wantRaw, noCache), deadline);
   const live = items.filter((x) => x.live).length;
 
   res.setHeader('Cache-Control', url.searchParams.get('fresh') === '1'
@@ -891,4 +930,4 @@ export default async function handler(req, res) {
   });
 }
 
-export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, filterCands, choose, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, parseMcp, genericSearch };
+export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, filterCands, choose, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, vkusvillItems, parseMcp, genericSearch };
