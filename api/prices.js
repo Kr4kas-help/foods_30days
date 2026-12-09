@@ -294,9 +294,9 @@ function pick(cands, spec, query) {
   }
   if (!scored.length) return null;
   // The typical price of everything that matches: a plain product near the median is what a shopper means by "milk".
+  // (the lower of the two middle values for an even count: this is a budget planner, not a premium one)
   const sorted = scored.map((x) => x.u.price).sort((a, b) => a - b);
-  const mid = sorted.length >> 1;
-  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  const median = sorted[(sorted.length - 1) >> 1];
   for (const x of scored) {
     const pk = x.u.pack;
     x.score = 100 - Math.min(60, x.c.name.length / 2) - Math.min(60, Math.abs(Math.log(x.u.price / median)) * 40);
