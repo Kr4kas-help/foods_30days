@@ -2,6 +2,10 @@
 // layer calls. All domain logic lives in `engine` and `data`; this module only
 // wires it to the JavaScript world and keeps a tiny mutable App state.
 
+mod data;
+mod engine;
+mod model;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 
