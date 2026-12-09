@@ -64,7 +64,7 @@ const SPEC = {
   orange: { q: ['Апельсины'], unit: 'кг', base: 90 },
   squash: { q: ['Тыква'], unit: 'кг', base: 60 },
   avocado: { q: ['Авокадо'], unit: 'шт', base: 120, piece: 200 },
-  corn: { q: ['Кукуруза консервированная', 'Кукуруза'], unit: 'шт', base: 70, can: true, neg: ['хлоп', 'попкорн', 'мука', 'крупа', 'початк', 'кочан', 'вареная', 'вареный'] },
+  corn: { q: ['Кукуруза консервированная', 'Кукуруза'], unit: 'шт', base: 70, can: true, neg: ['хлоп', 'попкорн', 'мука', 'крупа', 'початк', 'кочан', 'вареная', 'вареный', 'отвар', 'зам', 'нут'] },
   ginger: { q: ['Имбирь'], unit: 'шт', base: 40, piece: 80, neg: ['молотый', 'леденц', 'пастилки'] },
   chili: { q: ['Перец острый', 'Перец чили'], unit: 'шт', base: 30, piece: 40, neg: ['молотый', 'халапеньо', 'черный', 'чёрный', 'паприка', 'болгарск', 'сладк'] },
   rice: { q: ['Рис'], unit: 'кг', base: 90, neg: ['ризотто', 'паэлья', 'суши', 'ролл'] },
@@ -390,18 +390,6 @@ function choose(scored, spec) {
 
 function pick(cands, spec, query) {
   return choose(filterCands(cands, spec, query), spec);
-}
-
-/**
- * The wordings are listed in order of preference: "Филе индейки" first, the broader "Индейка"
- * only when the shop has no fillet — a cheaper whole bird must not become the price of a fillet.
- */
-function pickWording(results, spec) {
-  for (const res of results) {
-    const hit = pick(res.cands, spec, res.query);
-    if (hit) return hit;
-  }
-  return null;
 }
 
 async function req(url, { method = 'GET', headers = {}, body, accept = '*/*', timeout = TIMEOUT_MS } = {}) {
@@ -880,17 +868,18 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
   let found = null;
   let lastCands = null;
   if (!skipLive) {
-    // every wording of the query is asked at once ("Филе куриное" and "Филе цыпленка" are the same product)
-    const results = await Promise.all(spec.q.map(async (query) => {
+    // the wordings are asked in order of preference and the search stops at the first one the shop has an
+    // answer for: "Филе индейки" first, the broader "Индейка" only when there is no fillet
+    for (const query of spec.q) {
+      tried.push(query);
       const release = await acquire(storeId);
-      try { return { query, ...(await (store.search ? store.search(query) : genericSearch(store, query))) }; } finally { release(); }
-    }));
-    for (const res of results) {
-      tried.push(res.query);
+      let res;
+      try { res = await (store.search ? store.search(query) : genericSearch(store, query)); } finally { release(); }
       attempts.push(...res.attempts);
       lastCands = res.cands;
+      found = pick(res.cands, spec, query);
+      if (found) break;
     }
-    found = pickWording(results, spec);
     if (!wantRaw) for (const a of attempts) delete a.raw;
   }
   if (diag) {
@@ -1021,4 +1010,4 @@ export default async function handler(req, res) {
   });
 }
 
-export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, pickWording, filterCands, choose, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, vkusvillItems, parseMcp, genericSearch };
+export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, filterCands, choose, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, vkusvillItems, parseMcp, genericSearch };
