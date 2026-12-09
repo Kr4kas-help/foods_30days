@@ -119,7 +119,7 @@ const GLOBAL_NEG = [
 // where the site is reachable; until then the plan uses catalogue prices.
 const STORES = {
   magnit: {
-    name: 'Магнит', site: 'https://magnit.ru', search: magnitSearch,
+    name: 'Магнит', site: 'https://magnit.ru', search: magnitSearch, parallel: 4,
     json: [], page: (q) => `https://magnit.ru/search/?query=${q}`,
   },
   pyaterochka: {
@@ -152,7 +152,7 @@ const STORES = {
     json: [], page: (q) => `https://www.auchan.ru/search/?text=${q}`,
   },
   vkusvill: {
-    name: 'ВкусВилл', site: 'https://vkusvill.ru', search: vkusvillSearch,
+    name: 'ВкусВилл', site: 'https://vkusvill.ru', search: vkusvillSearch, parallel: 6,
     json: [], page: (q) => `https://vkusvill.ru/search/?q=${q}`,
   },
   svetofor: {
@@ -186,6 +186,27 @@ const PROBE_HOSTS = new Set([
 // ----------------------------------------------------------------- helpers
 const cache = new Map();
 const health = new Map(); // store -> { fail, until }
+
+// Politeness: no more than `parallel` requests to one chain at a time, however
+// many products and wordings are being looked up.
+const gates = new Map(); // store -> { limit, active, queue }
+function acquire(storeId) {
+  const limit = (STORES[storeId] && STORES[storeId].parallel) || 4;
+  let g = gates.get(storeId);
+  if (!g) { g = { limit, active: 0, queue: [] }; gates.set(storeId, g); }
+  return new Promise((resolve) => {
+    const start = () => {
+      g.active++;
+      resolve(() => {
+        g.active--;
+        const next = g.queue.shift();
+        if (next) next();
+      });
+    };
+    if (g.active < g.limit) start();
+    else g.queue.push(start);
+  });
+}
 
 function num(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
@@ -330,7 +351,8 @@ function choose(scored, spec) {
   const typical = sorted[Math.floor((sorted.length - 1) * 0.3)];
   for (const x of scored) {
     const pk = x.u.pack;
-    x.score = 100 - Math.min(60, x.c.name.length / 2) - Math.min(60, Math.abs(Math.log(x.u.price / typical)) * 40);
+    // closeness to the typical price matters most; a long name (a flavoured or processed product) only breaks ties
+    x.score = 100 - Math.min(60, Math.abs(Math.log(x.u.price / typical)) * 40) - Math.min(20, x.c.name.length / 4);
     if (spec.unit === 'уп' && spec.pack) {
       const want = spec.pack[0] * (spec.pack[1] === 'кг' || spec.pack[1] === 'л' ? 1000 : 1);
       const have = spec.pack[1] === 'шт' ? pk && pk.pcs : spec.pack[1] === 'л' ? pk && (pk.ml || pk.g) : pk && pk.g;
@@ -829,7 +851,10 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
   let lastCands = null;
   if (!skipLive) {
     // every wording of the query is asked at once ("Филе куриное" and "Филе цыпленка" are the same product)
-    const results = await Promise.all(spec.q.map(async (query) => ({ query, ...(await (store.search ? store.search(query) : genericSearch(store, query))) })));
+    const results = await Promise.all(spec.q.map(async (query) => {
+      const release = await acquire(storeId);
+      try { return { query, ...(await (store.search ? store.search(query) : genericSearch(store, query))) }; } finally { release(); }
+    }));
     const passing = [];
     for (const res of results) {
       tried.push(res.query);
