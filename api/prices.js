@@ -273,13 +273,13 @@ function toUnit(c0, spec) {
   return { price, old, pack };
 }
 
-/** Best live candidate for a catalogue product, or null. */
-function pick(cands, spec, query) {
+/** Candidates that really are the product we asked for, with their price per catalogue unit. */
+function filterCands(cands, spec, query) {
   const st = stems(query);
-  if (!st.length) return null;
+  if (!st.length) return [];
   const neg = negatives(spec, query);
   const head = st[0];
-  const scored = [];
+  const out = [];
   for (const c of cands) {
     if (!(c.price > 0) || c.inStock === false) continue;
     const words = norm(c.name).split(' ');
@@ -290,16 +290,23 @@ function pick(cands, spec, query) {
     if (!(u.price > 0)) continue;
     const ratio = u.price / spec.base;
     if (ratio < 0.12 || ratio > 8) continue; // implausible for this product — likely a wrong match
-    scored.push({ c, u });
+    out.push({ c, u });
   }
+  return out;
+}
+
+/**
+ * Best live candidate for a catalogue product, or null.
+ * "Milk" means the plain product a thrifty shopper buys: among everything that
+ * matches, the one closest to the lower third of the price range.
+ */
+function choose(scored, spec) {
   if (!scored.length) return null;
-  // The typical price of everything that matches: a plain product near the median is what a shopper means by "milk".
-  // (the lower of the two middle values for an even count: this is a budget planner, not a premium one)
   const sorted = scored.map((x) => x.u.price).sort((a, b) => a - b);
-  const median = sorted[(sorted.length - 1) >> 1];
+  const typical = sorted[Math.floor((sorted.length - 1) * 0.3)];
   for (const x of scored) {
     const pk = x.u.pack;
-    x.score = 100 - Math.min(60, x.c.name.length / 2) - Math.min(60, Math.abs(Math.log(x.u.price / median)) * 40);
+    x.score = 100 - Math.min(60, x.c.name.length / 2) - Math.min(60, Math.abs(Math.log(x.u.price / typical)) * 40);
     if (spec.unit === 'уп' && spec.pack) {
       const want = spec.pack[0] * (spec.pack[1] === 'кг' || spec.pack[1] === 'л' ? 1000 : 1);
       const have = spec.pack[1] === 'шт' ? pk && pk.pcs : spec.pack[1] === 'л' ? pk && (pk.ml || pk.g) : pk && pk.g;
@@ -313,6 +320,10 @@ function pick(cands, spec, query) {
   scored.sort((a, b) => b.score - a.score);
   const top = scored[0];
   return { name: top.c.name, price: top.u.price, old: top.u.old, packPrice: round2(top.c.price), source: top.c.url || '' };
+}
+
+function pick(cands, spec, query) {
+  return choose(filterCands(cands, spec, query), spec);
 }
 
 async function req(url, { method = 'GET', headers = {}, body, accept = '*/*', timeout = TIMEOUT_MS } = {}) {
@@ -680,15 +691,16 @@ async function lookup(storeId, id, diag) {
   let found = null;
   let lastCands = null;
   if (!skipLive) {
-    for (const query of spec.q) {
-      tried.push(query);
-      const res = store.search ? await store.search(query) : await genericSearch(store, query);
+    // every wording of the query is asked at once ("Филе куриное" and "Филе цыпленка" are the same product)
+    const results = await Promise.all(spec.q.map(async (query) => ({ query, ...(await (store.search ? store.search(query) : genericSearch(store, query))) })));
+    const passing = [];
+    for (const res of results) {
+      tried.push(res.query);
       attempts.push(...res.attempts);
       lastCands = res.cands;
-      found = pick(res.cands, spec, query);
-      if (found) break;
-      if (res.cands.length) break; // the site answered, it simply has no such product
+      passing.push(...filterCands(res.cands, spec, res.query));
     }
+    found = choose(passing, spec);
   }
   if (diag) {
     diag.push({
@@ -809,4 +821,4 @@ export default async function handler(req, res) {
   });
 }
 
-export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, parseMcp, genericSearch };
+export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, filterCands, choose, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, parseMcp, genericSearch };
