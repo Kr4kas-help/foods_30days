@@ -53,7 +53,7 @@ function ensureWasmBindgen() {
   } catch { /* not installed */ }
   const triple = targetTriple();
   const name = `wasm-bindgen-${WB_VERSION}-${triple}`;
-  const url = `https://github.com/rust-lang/wasm-bindgen/releases/download/${WB_VERSION}/${name}.tar.gz`;
+  const url = `https://github.com/rustwasm/wasm-bindgen/releases/download/${WB_VERSION}/${name}.tar.gz`;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wb-'));
   log(`downloading ${url}`);
   sh(`curl -fsSL "${url}" | tar -xz -C "${dir}"`);

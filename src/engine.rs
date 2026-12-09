@@ -394,7 +394,6 @@ fn slot_key(day: u32, meal: &str) -> String {
 /// starting dish so "собрать другой вариант" gives a genuinely different week.
 fn assign(
     ctx: &Ctx,
-    a: &Profile,
     swaps: &HashMap<String, String>,
     variant: u32,
     limit: f64,
@@ -592,12 +591,12 @@ pub fn generate(
     let ctx = context(a, ov, liked, rejected);
     // Rounding up to whole packs adds a few percent, so tighten the limit
     // step by step until the rounded basket really fits the budget.
-    let mut res = assemble(&ctx, a, &assign(&ctx, a, swaps, variant, a.budget), liked, ov);
+    let mut res = assemble(&ctx, a, &assign(&ctx, swaps, variant, a.budget), liked, ov);
     for m in [0.97, 0.94, 0.90, 0.85, 0.80] {
         if !res.over_budget {
             break;
         }
-        let chosen = assign(&ctx, a, swaps, variant, a.budget * m);
+        let chosen = assign(&ctx, swaps, variant, a.budget * m);
         res = assemble(&ctx, a, &chosen, liked, ov);
     }
     res
@@ -617,7 +616,7 @@ pub fn pick_replacement(
     current: &str,
 ) -> Option<String> {
     let ctx = context(a, ov, liked, rejected);
-    let chosen = assign(&ctx, a, swaps, variant, a.budget);
+    let chosen = assign(&ctx, swaps, variant, a.budget);
     let i = ctx
         .slots
         .iter()
