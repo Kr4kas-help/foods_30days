@@ -522,7 +522,7 @@ function mcpBody(text) {
 
 async function vkusvillCall(query) {
   const url = 'https://mcp.vkusvill.ru/mcp';
-  const args = { q: query, mode: 'full', limit: 20, page: 1, vvonly: 0 };
+  const args = { q: query, mode: 'full', limit: 10, page: 1, vvonly: 0 };
   const call = (id) => req(url, {
     method: 'POST',
     accept: 'application/json, text/event-stream',
