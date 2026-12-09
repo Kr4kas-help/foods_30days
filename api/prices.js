@@ -105,6 +105,7 @@ const GLOBAL_NEG = [
   'пюре', 'паста', 'намазк',
   'космет', 'шампун', 'мыло', 'лосьон', 'маск', 'скраб', 'гель', 'пена', 'средств', 'моющ', 'чист', 'освеж', 'аромат', 'свеча', 'бумага', 'салфетк', 'подушк', 'матрас', 'наволочк', 'игрушк', 'корм', 'семена', 'рассада', 'саженц', 'грунт', 'удобрен', 'горшок', 'кашпо',
   'спрей', 'фритюр', 'кулинар', 'маргарин', 'спред', 'сало', 'бекон', 'смалец', 'шпик',
+  'фарш', 'стрипс', 'стейк', 'медальон', 'шницел', 'отбивн', 'эскалоп', 'гуляш', 'бефстроганов', 'жюльен', 'поджарк',
 ];
 
 /** Official sites. `search` is the chain adapter; `page`/`json` feed the generic fallback. */
@@ -249,11 +250,23 @@ function toUnit(c0, spec) {
       case 'кг': return perKg || p;
       case 'г': return (perKg || p) / 1000;
       case 'л': return perL || p;
-      case 'уп': return p;
+      case 'уп': {
+        // the catalogue pack ("уп") has a fixed size, a shop may sell another one
+        if (!spec.pack) return p;
+        const u = spec.pack[1];
+        const want = spec.pack[0] * (u === 'кг' || u === 'л' ? 1000 : 1);
+        if (c.perKg > 0 && (u === 'г' || u === 'кг')) return (c.perKg * want) / 1000;
+        if (c.perL > 0 && (u === 'мл' || u === 'л')) return (c.perL * want) / 1000;
+        const have = u === 'шт' ? pack && pack.pcs : u === 'л' || u === 'мл' ? pack && (pack.ml || pack.g) : pack && (pack.g || pack.ml);
+        return have > 0 ? (p * want) / have : p;
+      }
       case 'шт': {
-        if (spec.can) return pack && pack.pcs > 1 ? p / pack.pcs : p;
+        if (spec.can) return pack && pack.pcs > 1 ? p / pack.pcs : p; // a can/loaf/pack is the unit
         if (pack && pack.pcs > 0) return p / pack.pcs;
-        return ((c.perKg > 0 ? c.perKg : pack && pack.g ? p / (pack.g / 1000) : p) * (spec.piece || 100)) / 1000;
+        const g = spec.piece || 100;
+        if (c.perKg > 0) return (c.perKg * g) / 1000; // sold by weight: the price of one average piece
+        if (pack && pack.g) return (p * g) / pack.g; // a bag that holds several pieces
+        return p; // one piece
       }
       case 'пуч': {
         const g = spec.piece || 50;
@@ -314,6 +327,8 @@ function choose(scored, spec) {
     } else if ((spec.unit === 'кг' || spec.unit === 'л') && pk) {
       const have = spec.unit === 'кг' ? pk.g : pk.ml || pk.g;
       if (have) x.score -= Math.min(20, Math.abs(Math.log(have / 1000)) * 10);
+    } else if (spec.unit === 'шт' && !spec.can && spec.piece && pk && pk.g) {
+      x.score -= Math.min(40, Math.abs(Math.log(pk.g / spec.piece)) * 20); // prefer single pieces over bags
     }
     if (x.c.perKg > 0 || x.c.perL > 0) x.score += 5;
   }
@@ -365,11 +380,15 @@ async function magnitSearch(query) {
     }),
   });
   const cands = [];
+  let all = [];
   if (r.status === 200) {
     try {
-      for (const it of JSON.parse(r.text).items || []) {
+      all = JSON.parse(r.text).items || [];
+      for (const it of all) {
         const price = kop(it.price);
         if (!price) continue;
+        // "По карте": the shop shows the loyalty-card price only, the everyday one is not published
+        if ((Array.isArray(it.badges) ? it.badges : []).some((b) => b && (String(b.id) === '3' || /^(цена\s+)?по карте$/i.test(String(b.text || '').trim())))) continue;
         const w = it.weighted && it.weighted.isWeighted ? it.weighted : null;
         cands.push({
           name: it.name || '',
@@ -382,7 +401,7 @@ async function magnitSearch(query) {
       }
     } catch { /* not JSON */ }
   }
-  return { cands, attempts: [{ url, kind: 'json', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error }] };
+  return { cands, attempts: [{ url, kind: 'json', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, raw: all.length ? JSON.stringify(all[0]).slice(0, RAW_LEN) : '' }] };
 }
 
 /** Ашан: POST /v1/search (prices in roubles). */
@@ -395,23 +414,29 @@ async function auchanSearch(query) {
     body: JSON.stringify({ query }),
   });
   const cands = [];
+  const products = [];
   if (r.status === 200) {
     try {
       const groups = JSON.parse(r.text).items || [];
-      const products = [];
       for (const g of groups) {
         if (Array.isArray(g.products)) products.push(...g.products);
         else if (g && (g.code || g.name)) products.push(g);
       }
       for (const p of products) {
-        const price = num(p.price && p.price.value);
+        const rawPrice = num(p.price && p.price.value);
+        if (!rawPrice) continue;
+        const rawOld = num(p.oldPrice && p.oldPrice.value) || 0;
+        // "Карта АШАН": price.value is the card price, the everyday one is oldPrice.value
+        const card = (p.discount && p.discount.is_pl_discount === true)
+          || (Array.isArray(p.badges) ? p.badges.some((b) => b && b.code === 'discount' && b.meta && b.meta.is_pl_discount === true) : false);
+        const price = card ? (rawOld >= rawPrice ? rawOld : null) : rawPrice;
         if (!price) continue;
         const per = String((p.price && p.price.per) || 'item');
         cands.push({
           name: p.name || '',
           size: p.package_display || '',
           price,
-          old: num(p.oldPrice && p.oldPrice.value) || 0,
+          old: !card && rawOld > rawPrice ? rawOld : 0,
           perKg: per === 'weight_100g' ? price * 10 : per === 'kg' || per === 'weight_kg' ? price : 0,
           inStock: !(p.stock && p.stock.not_available),
           url,
@@ -419,7 +444,19 @@ async function auchanSearch(query) {
       }
     } catch { /* not JSON */ }
   }
-  return { cands, attempts: [{ url, kind: 'json', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error }] };
+  const attempts = [{ url, kind: 'json', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, raw: products.length ? JSON.stringify(products[0]).slice(0, RAW_LEN) : '' }];
+  if (!cands.length && r.status !== 200) {
+    // the API is behind a WAF from here — try what the public search page publishes
+    const page = `https://www.auchan.ru/search/?text=${encodeURIComponent(query)}`;
+    const h = await req(page, { accept: 'text/html,application/xhtml+xml' });
+    const out = [];
+    for (const b of htmlBlocks(h.text)) {
+      try { collectGeneric(JSON.parse(b), out); } catch { /* skip */ }
+    }
+    attempts.push({ url: page, kind: 'html', status: h.status, type: h.type, bytes: h.text.length, candidates: out.length, error: h.error });
+    return { cands: out.map((c) => ({ ...c, url: page })), attempts };
+  }
+  return { cands, attempts };
 }
 
 function nextData(html) {
@@ -433,29 +470,45 @@ async function globusSearch(query) {
   const url = `https://www.globus.ru/search?q=${encodeURIComponent(query)}`;
   const r = await req(url, { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' });
   const cands = [];
+  let items = null;
   if (r.status === 200) {
     const nd = nextData(r.text);
     const queries = nd && nd.props && nd.props.pageProps && nd.props.pageProps.dehydratedState && nd.props.pageProps.dehydratedState.queries;
     const q = Array.isArray(queries) ? queries.find((x) => Array.isArray(x.queryKey) && x.queryKey[0] === 'catalog-search-result') : null;
     const page = q && q.state && q.state.data && Array.isArray(q.state.data.pages) ? q.state.data.pages[0] : null;
-    const items = page && page.data && page.data.products && page.data.products.items;
+    items = page && page.data && page.data.products && page.data.products.items;
     for (const it of Array.isArray(items) ? items : []) {
       const pr = it.price_representation || {};
       const main = kop(pr.main_value != null ? pr.main_value : it.price);
       const add = kop(pr.additional_value != null ? pr.additional_value : it.cost);
-      if (!main) continue;
+      // "Мой Глобус": the card price is the main one, the everyday price is in cost/additional_value
+      const card = globusCard(it, pr);
+      const price = card ? add : main;
+      if (!price) continue;
       const name = [it.name_optional, it.name_required].filter(Boolean).join(' ') || it.name || '';
       cands.push({
         name,
         size: it.weight_text || '',
-        price: main,
-        old: add && add > main ? add : 0,
+        price,
+        old: !card && add && add > main ? add : 0,
         inStock: it.active !== false && !(typeof it.quantity_max === 'number' && it.quantity_max <= 0),
         url,
       });
     }
   }
-  return { cands, attempts: [{ url, kind: 'html', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error }] };
+  return { cands, attempts: [{ url, kind: 'html', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, raw: Array.isArray(items) && items.length ? JSON.stringify(items[0]).slice(0, RAW_LEN) : '' }] };
+}
+
+const flatText = (v) => (typeof v === 'string' ? v : v && typeof v === 'object' ? Object.values(v).map(flatText).join(' ') : '').toLowerCase();
+function globusCard(it, pr) {
+  for (const c of Array.isArray(pr.comments) ? pr.comments : []) {
+    const t = flatText(c);
+    if (t.includes('без карты') || t.includes('по карте')) return true;
+  }
+  for (const b of Array.isArray(it.badges) ? it.badges : []) if (b && flatText(b.additional_text).includes('по карте')) return true;
+  for (const p of Array.isArray(it.promotions) ? it.promotions : []) if (p && p.type === 1) return true;
+  for (const v of Array.isArray(it.visual_objects) ? it.visual_objects : []) if (v && v.external_id === 'loyalty_card_discount') return true;
+  return false;
 }
 
 function collect(node, out, depth = 0) {
@@ -502,6 +555,21 @@ function parseMcp(text) {
     } catch { /* next body */ }
   }
   return [];
+}
+
+const RAW_LEN = 1600;
+function mcpRaw(text) {
+  const body = mcpBody(text);
+  const content = body && body.result && body.result.content;
+  for (const c of Array.isArray(content) ? content : []) {
+    if (typeof c.text !== 'string') continue;
+    try {
+      const data = JSON.parse(c.text);
+      const items = data && data.data && Array.isArray(data.data.items) ? data.data.items : Array.isArray(data && data.items) ? data.items : null;
+      if (items && items.length) return JSON.stringify(items[0]).slice(0, RAW_LEN);
+    } catch { /* next */ }
+  }
+  return '';
 }
 
 const MCP_HEADERS = { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2025-03-26' };
@@ -561,7 +629,7 @@ async function vkusvillSearch(query) {
     r = await vkusvillCall(query);
   }
   let cands = r.status === 200 ? parseMcp(r.text) : [];
-  const attempts = [{ url, kind: 'mcp', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, note: r.status !== 200 ? r.text.slice(0, 300) : (cands.length ? '' : r.text.slice(0, 300)) }];
+  const attempts = [{ url, kind: 'mcp', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, note: r.status !== 200 ? r.text.slice(0, 300) : (cands.length ? '' : r.text.slice(0, 300)), raw: r.status === 200 ? mcpRaw(r.text) : '' }];
   if (!cands.length && r.status === 200) {
     // fall back to the public search page (JSON-LD / __NEXT_DATA__)
     const page = `https://vkusvill.ru/search/?q=${encodeURIComponent(query)}`;
@@ -677,7 +745,7 @@ async function genericSearch(store, query) {
 }
 
 // ------------------------------------------------------------------ lookup
-async function lookup(storeId, id, diag) {
+async function lookup(storeId, id, diag, wantRaw = false) {
   const store = STORES[storeId];
   const spec = SPEC[id];
   const key = `${storeId}:${id}`;
@@ -701,6 +769,7 @@ async function lookup(storeId, id, diag) {
       passing.push(...filterCands(res.cands, spec, res.query));
     }
     found = choose(passing, spec);
+    if (!wantRaw) for (const a of attempts) delete a.raw;
   }
   if (diag) {
     diag.push({
@@ -802,7 +871,8 @@ export default async function handler(req, res) {
 
   const diag = debug ? [] : null;
   const deadline = Date.now() + BUDGET_MS;
-  const items = await pool(ids, (id) => lookup(storeId, id, diag), deadline);
+  const wantRaw = url.searchParams.get('raw') === '1';
+  const items = await pool(ids, (id) => lookup(storeId, id, diag, wantRaw), deadline);
   const live = items.filter((x) => x.live).length;
 
   res.setHeader('Cache-Control', url.searchParams.get('fresh') === '1'
