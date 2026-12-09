@@ -157,6 +157,8 @@ pub struct PlanResult {
     pub days: u32,
     /// true when even the cheapest possible week exceeds the budget
     pub over_budget: bool,
+    /// meals with no dish that fits the constraints (e.g. no oven recipes)
+    pub missing_meals: Vec<String>,
     /// how many liked dishes made it into the plan
     pub liked_used: u32,
     pub menu: Vec<MenuEntry>,

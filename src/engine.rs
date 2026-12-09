@@ -248,28 +248,26 @@ pub fn filter_recipes(a: &Profile) -> Vec<Recipe> {
 }
 
 /// Candidates for one meal slot, with a fallback ladder so the plan is never
-/// empty: strict → drop cooking style → drop diet → drop technique.
-/// Dishes swiped left are always excluded; liked dishes come first.
+/// empty: strict → drop cooking style → drop diet. Allergies, dislikes and
+/// kitchen equipment are never relaxed. Dishes swiped left are always
+/// excluded; liked dishes come first.
 fn candidates_for(
     a: &Profile,
     meal: &str,
     liked: &[String],
     rejected: &[String],
 ) -> Vec<Recipe> {
-    let levels: [(bool, bool, bool); 4] = [
-        (true, true, true),
-        (false, true, true),
-        (false, false, true),
-        (false, false, false),
-    ];
+    // Kitchen equipment is a hard constraint and is never relaxed; only the
+    // cooking style and then the diet give way when a meal would be empty.
+    let levels: [(bool, bool); 3] = [(true, true), (false, true), (false, false)];
     let per_meal_cap = a.kcal_goal.map(|t| t / (a.meals.len().max(1) as f64) * 1.5);
     for cap in [per_meal_cap, None] {
-        for (use_prefs, use_diet, use_tech) in levels {
+        for (use_prefs, use_diet) in levels {
             let mut list: Vec<Recipe> = data::recipes()
                 .into_iter()
                 .filter(|r| r.category == meal)
                 .filter(|r| !rejected.iter().any(|x| x == &r.id))
-                .filter(|r| allowed(r, a, use_prefs, use_diet, use_tech))
+                .filter(|r| allowed(r, a, use_prefs, use_diet, true))
                 .filter(|r| match cap {
                     Some(c) => (r.kcal as f64) <= c,
                     None => true,
@@ -340,6 +338,8 @@ struct Ctx {
     cands: Vec<Recipe>,
     slots: Vec<(u32, String)>,
     slot_cands: Vec<Vec<usize>>,
+    /// how many leading candidates of each slot are liked dishes
+    slot_liked: Vec<usize>,
     costs: Vec<f64>,
 }
 
@@ -349,22 +349,31 @@ fn context(a: &Profile, ov: &Overrides, liked: &[String], rejected: &[String]) -
 
     let mut cands: Vec<Recipe> = Vec::new();
     let mut meal_idx: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut meal_liked: HashMap<String, usize> = HashMap::new();
     for m in &a.meals {
         let list = candidates_for(a, m, liked, rejected);
         let base = cands.len();
         let idx: Vec<usize> = (0..list.len()).map(|i| base + i).collect();
+        // candidates_for puts liked dishes first, so this is a prefix count
+        let lk = list
+            .iter()
+            .take_while(|r| liked.iter().any(|x| x == &r.id))
+            .count();
         cands.extend(list);
         meal_idx.insert(m.clone(), idx);
+        meal_liked.insert(m.clone(), lk);
     }
 
     let mut slots: Vec<(u32, String)> = Vec::new();
     let mut slot_cands: Vec<Vec<usize>> = Vec::new();
+    let mut slot_liked: Vec<usize> = Vec::new();
     for &d in &a.days {
         for m in &a.meals {
             if let Some(list) = meal_idx.get(m) {
                 if !list.is_empty() {
                     slots.push((d, m.clone()));
                     slot_cands.push(list.clone());
+                    slot_liked.push(meal_liked.get(m).copied().unwrap_or(0));
                 }
             }
         }
@@ -381,6 +390,7 @@ fn context(a: &Profile, ov: &Overrides, liked: &[String], rejected: &[String]) -
         cands,
         slots,
         slot_cands,
+        slot_liked,
         costs,
     }
 }
@@ -402,7 +412,16 @@ fn assign(
         .map(|i| {
             let list = &ctx.slot_cands[i];
             let day = ctx.slots[i].0 as usize;
-            list[(day + variant as usize) % list.len()]
+            let lk = ctx.slot_liked[i].min(list.len());
+            let rest = list.len() - lk;
+            if day < lk {
+                // liked dishes always open the week, in every variant
+                list[day]
+            } else if rest > 0 {
+                list[lk + (day - lk + variant as usize) % rest]
+            } else {
+                list[day % list.len()]
+            }
         })
         .collect();
 
@@ -562,6 +581,13 @@ fn assemble(
             .unwrap_or(std::cmp::Ordering::Equal)
     });
 
+    let missing_meals: Vec<String> = a
+        .meals
+        .iter()
+        .filter(|m| !ctx.slots.iter().any(|(_, sm)| sm == *m))
+        .cloned()
+        .collect();
+
     PlanResult {
         store_id: ctx.store.id.clone(),
         budget: a.budget,
@@ -572,6 +598,7 @@ fn assemble(
         portions,
         days: a.days.len() as u32,
         over_budget: total > a.budget + 0.01,
+        missing_meals,
         liked_used,
         menu,
         shopping,

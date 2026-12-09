@@ -475,6 +475,7 @@ function viewPlan() {
         </div>
       </div>
       ${p.over_budget ? `<div class="warn">Бюджет ${rub(p.budget)} ниже минимально возможного (${rub(p.total)}). Увеличь бюджет или сократи дни — и мы пересоберём неделю.</div>` : ''}
+      ${p.missing_meals && p.missing_meals.length ? `<div class="warn">Для приёмов «${p.missing_meals.map((m) => (MEAL[m] ? MEAL[m][0] : m)).join('», «')}» не нашлось блюд на выбранной технике. Отметь ещё технику в профиле — и мы пересоберём неделю.</div>` : ''}
       <div class="result__actions">
         <button class="btn" data-act="tab" data-tab="shop">🛒 Список покупок</button>
         <button class="btn btn--ghost" data-act="rebuild">🔄 Другой вариант</button>
