@@ -1,47 +1,117 @@
-// /api/prices — live price lookup on the official websites of Russian grocery
-// chains, with an honest fallback.
+// /api/prices — live prices from the official websites of Russian grocery chains.
 //
-//   GET /api/prices?store=magnit&ids=chicken,milk,eggs[&debug=1]
+//   GET /api/prices?store=magnit&ids=chicken,milk,eggs[&debug=1][&fresh=1]
 //
 // The browser cannot call the chains' sites directly (CORS), so this function
-// does it server-side. Each product is looked up on the chain's public search
-// endpoint; a small, schema-agnostic extractor finds the product name and the
-// current / regular price in whatever JSON the site returns. Anything that
-// cannot be read live is reported with `live: false`, and the Rust engine
-// falls back to its catalogue price for it.
+// does it server-side. Every chain has an adapter that reads the same public
+// catalog the official site uses (Magnit webgate, Auchan /v1/search, Globus
+// Next.js state, VkusVill MCP, plus a schema-agnostic fallback for the rest).
 //
-// Only fixed, allow-listed hosts are ever contacted; product ids are looked up
-// in a built-in dictionary, so no part of the URL is attacker-controlled.
+// A store sells packs ("Молоко 3,2% 900 мл — 79,99 ₽") while the Rust engine
+// prices products per catalogue unit (₽/кг, ₽/л, ₽/уп, ₽/шт). Each live pack
+// price is therefore converted to the catalogue unit, sanity-checked against
+// the catalogue, and returned as a ready-to-use price override. Anything that
+// cannot be read live comes back with `live: false` and the engine falls back
+// to its model price for that product.
+//
+// Only fixed, allow-listed hosts are ever contacted and product ids are looked
+// up in a built-in table, so no part of the request is attacker-controlled.
 
-const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36';
-const TIMEOUT_MS = 2600;
-const BUDGET_MS = 7000;
-const CONCURRENCY = 4;
-const MAX_IDS = 30;
-const CACHE_TTL_MS = 15 * 60 * 1000;
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+const TIMEOUT_MS = 4500;
+const BUDGET_MS = 13000;
+const CONCURRENCY = 6;
+const MAX_IDS = 40;
+const CACHE_TTL_MS = 20 * 60 * 1000;
+const MAGNIT_STORE = '992301'; // magnit.ru's default anonymous catalog store
+const AUCHAN_MERCHANT = 3; // Moscow, Marfino
 
-/** product id (same ids as the Rust catalogue) -> search query */
-const QUERIES = {
-  chicken: 'Куриное филе', salmon: 'Лосось', pork: 'Свинина', beef: 'Говядина', mince: 'Фарш',
-  turkey: 'Индейка', whitefish: 'Белая рыба', eggs: 'Яйца куриные', milk: 'Молоко', sourcream: 'Сметана',
-  cheese: 'Сыр', butter: 'Масло сливочное', yogurt: 'Йогурт', curd: 'Творог', potato: 'Картофель',
-  onion: 'Лук репчатый', carrot: 'Морковь', tomato: 'Помидоры', cucumber: 'Огурцы', cabbage: 'Капуста',
-  beet: 'Свёкла', broccoli: 'Брокколи', pepper: 'Перец болгарский', garlic: 'Чеснок', greens: 'Зелень',
-  mushroom: 'Шампиньоны', lemon: 'Лимон', apple: 'Яблоки', banana: 'Бананы', orange: 'Апельсины',
-  squash: 'Тыква', avocado: 'Авокадо', corn: 'Кукуруза консервированная', ginger: 'Имбирь', chili: 'Перец острый',
-  rice: 'Рис', pasta: 'Макароны', buckwheat: 'Гречка', oatmeal: 'Овсянка', flour: 'Мука',
-  bread: 'Хлеб', sugar: 'Сахар', salt: 'Соль', oil: 'Масло растительное', tea: 'Чай',
-  coffee: 'Кофе', beans: 'Фасоль', lentil: 'Чечевица', cannedtomato: 'Томаты в собственном соку',
-  sausage: 'Сосиски', honey: 'Мёд', herring: 'Селёдка', mayo: 'Майонез', ketchup: 'Кетчуп',
-  cocoa: 'Какао', nuts: 'Орехи', peanutbutter: 'Арахисовая паста', tuna: 'Тунец консервированный',
+// ---------------------------------------------------------------- catalogue
+// q: search queries (tried in order), unit: catalogue unit, base: catalogue
+// price used only as a sanity range, pack: expected pack for "уп",
+// piece: grams in one piece/bunch, can: sold per can/loaf/pack.
+const SPEC = {
+  chicken: { q: ['Филе куриное', 'Филе цыпленка'], unit: 'кг', base: 350, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес'] },
+  salmon: { q: ['Лосось'], unit: 'г', base: 2.2, neg: ['икра', 'молок', 'стейк', 'лососев'] },
+  pork: { q: ['Свинина'], unit: 'кг', base: 320, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес'] },
+  beef: { q: ['Говядина'], unit: 'кг', base: 700, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', 'ростбиф', 'язык', 'печень', 'сердц', 'легкое', 'рубец', 'хвост', 'кость'] },
+  mince: { q: ['Фарш'], unit: 'кг', base: 400, neg: ['полуфабрикат', 'запечен', 'гриль', 'деликатес'] },
+  turkey: { q: ['Филе индейки', 'Индейка'], unit: 'кг', base: 450, neg: ['полуфабрикат', 'запечен', 'гриль', 'деликатес', 'бедро', 'голень', 'крыл'] },
+  whitefish: { q: ['Треска'], unit: 'кг', base: 450, neg: ['икра', 'молок', 'стейк', 'котлет', 'наггетс', 'полуфабрикат', 'тресков'] },
+  eggs: { q: ['Яйца куриные'], unit: 'уп', base: 90, pack: [10, 'шт'], neg: ['перепелин', 'утин', 'гусин', 'индюш', 'страус', 'крашен', 'пасхальн', 'яичн', 'омлет', 'меланж', 'белок', 'желток'] },
+  milk: { q: ['Молоко'], unit: 'л', base: 80 },
+  sourcream: { q: ['Сметана'], unit: 'уп', base: 90, pack: [300, 'г'] },
+  cheese: { q: ['Сыр Российский', 'Сыр полутвердый'], unit: 'кг', base: 700, neg: ['сырник', 'плавлен', 'брынз', 'фета', 'моцарелл', 'пармезан', 'дорблю', 'камамбер', 'бри=', 'рокфор', 'чеддер', 'гауда', 'эдам', 'маасдам', 'сулугуни', 'адыгейск', 'закусочн', 'шарики', 'косичк', 'чечил', 'рассольн', 'легкий', 'лёгкий', 'диетическ', 'белорусск', 'ломтик'] },
+  butter: { q: ['Масло сливочное'], unit: 'уп', base: 180, pack: [180, 'г'], neg: ['спред', 'маргарин', 'растительн', 'топлен', 'гхи', 'какао', 'шоколад', 'печенье', 'вафел', 'конфет', 'морожен', 'крем', 'соус', 'паста', 'чипсы', 'попкорн', 'суфле', 'заварн', 'слоен', 'тесто', 'круассан', 'булочк', 'пирож', 'торт', 'десерт', 'напиток', 'жир='] },
+  yogurt: { q: ['Йогурт'], unit: 'уп', base: 60, pack: [350, 'г'] },
+  curd: { q: ['Творог'], unit: 'уп', base: 90, pack: [200, 'г'] },
+  potato: { q: ['Картофель'], unit: 'кг', base: 40, neg: ['пюре', 'фри', 'драник', 'крокет', 'крахмал', 'мука'] },
+  onion: { q: ['Лук репчатый'], unit: 'кг', base: 50, neg: ['зелен', 'порей', 'лукович', 'севок', 'кольца'] },
+  carrot: { q: ['Морковь'], unit: 'кг', base: 50, neg: ['корейск'] },
+  tomato: { q: ['Помидоры', 'Томаты'], unit: 'кг', base: 120, neg: ['томатн'] },
+  cucumber: { q: ['Огурцы'], unit: 'кг', base: 120, neg: ['корнишон'] },
+  cabbage: { q: ['Капуста'], unit: 'кг', base: 50, neg: ['брокколи', 'цветная', 'брюссельск', 'пекинск', 'савойск', 'краснокочан'] },
+  beet: { q: ['Свёкла'], unit: 'кг', base: 60 },
+  broccoli: { q: ['Брокколи'], unit: 'г', base: 0.8 },
+  pepper: { q: ['Перец болгарский', 'Перец сладкий'], unit: 'шт', base: 70, piece: 150, neg: ['лечо', 'острый', 'чили', 'халапеньо', 'черный', 'чёрный', 'молотый', 'паприка'] },
+  garlic: { q: ['Чеснок'], unit: 'шт', base: 25, piece: 50, neg: ['молотый', 'хлеб', 'тост'] },
+  greens: { q: ['Укроп', 'Петрушка'], unit: 'пуч', base: 40, piece: 50 },
+  mushroom: { q: ['Шампиньоны'], unit: 'г', base: 0.4, neg: ['фарш'] },
+  lemon: { q: ['Лимон'], unit: 'шт', base: 60, piece: 120 },
+  apple: { q: ['Яблоки'], unit: 'кг', base: 90 },
+  banana: { q: ['Бананы'], unit: 'кг', base: 80 },
+  orange: { q: ['Апельсины'], unit: 'кг', base: 90 },
+  squash: { q: ['Тыква'], unit: 'кг', base: 60 },
+  avocado: { q: ['Авокадо'], unit: 'шт', base: 120, piece: 200 },
+  corn: { q: ['Кукуруза консервированная', 'Кукуруза'], unit: 'шт', base: 70, can: true, neg: ['попкорн', 'мука', 'крупа', 'початок', 'кочан', 'вареная', 'вареный'] },
+  ginger: { q: ['Имбирь'], unit: 'шт', base: 40, piece: 80, neg: ['молотый', 'леденц', 'пастилки'] },
+  chili: { q: ['Перец острый', 'Перец чили'], unit: 'шт', base: 30, piece: 40, neg: ['молотый', 'халапеньо', 'черный', 'чёрный', 'паприка', 'болгарск', 'сладк'] },
+  rice: { q: ['Рис'], unit: 'кг', base: 90, neg: ['плов', 'ризотто', 'паэлья', 'суши', 'ролл'] },
+  pasta: { q: ['Макароны'], unit: 'кг', base: 90, neg: ['лазанья'] },
+  buckwheat: { q: ['Гречка'], unit: 'кг', base: 90 },
+  oatmeal: { q: ['Овсяные хлопья', 'Геркулес'], unit: 'кг', base: 100, neg: ['отруб'] },
+  flour: { q: ['Мука'], unit: 'кг', base: 70, neg: ['спагетти', 'макарон', 'панировк'] },
+  bread: { q: ['Хлеб'], unit: 'шт', base: 50, can: true, neg: ['булочк', 'булка', 'багет', 'лаваш', 'лепешк', 'пит', 'тортилья', 'крендел', 'сушки', 'баранки', 'бублик'] },
+  sugar: { q: ['Сахар'], unit: 'кг', base: 80, neg: ['подсласт', 'сахарозам', 'тростников', 'коричнев', 'бурый', 'пудра', 'рафинад', 'палочк', 'тростник'] },
+  salt: { q: ['Соль'], unit: 'шт', base: 30, can: true, neg: ['морская', 'крупн', 'мелк', 'помол', 'чеснок', 'перец', 'травы', 'лавров'] },
+  oil: { q: ['Масло растительное', 'Масло подсолнечное'], unit: 'л', base: 120, neg: ['сливочн', 'гхи', 'кунжут', 'льнян', 'коноплян', 'тыквен', 'арахисов', 'грецк', 'авокадо', 'жожоба', 'касторов', 'вазелин', 'машин', 'моторн', 'смазк', 'оливков', 'жир='] },
+  tea: { q: ['Чай'], unit: 'уп', base: 90, pack: [100, 'г'], neg: ['чайник', 'чайниц', 'посуд', 'кружк', 'чашк', 'самовар', 'подарочн'] },
+  coffee: { q: ['Кофе'], unit: 'уп', base: 250, pack: [250, 'г'], neg: ['кофемашин', 'кофемолк', 'турк', 'джезв', 'гейзер', 'капучинатор', 'чашк', 'кружк', 'посуд', 'подарочн'] },
+  beans: { q: ['Фасоль'], unit: 'г', base: 0.3, neg: ['стручков', 'зелен', 'пятнист'] },
+  lentil: { q: ['Чечевица'], unit: 'г', base: 0.25 },
+  cannedtomato: { q: ['Томаты в собственном соку', 'Томаты консервированные'], unit: 'шт', base: 80, can: true, neg: ['очищен', 'резан', 'измельч'] },
+  sausage: { q: ['Сосиски'], unit: 'уп', base: 180, pack: [400, 'г'], neg: ['гриль', 'запечен'] },
+  honey: { q: ['Мёд'], unit: 'уп', base: 200, pack: [200, 'г'], neg: ['сотов', 'подарочн'] },
+  herring: { q: ['Сельдь', 'Селёдка'], unit: 'шт', base: 150, piece: 300, keep: ['солен', 'малосол', 'слабосол', 'нарезк'], neg: ['икра', 'молок', 'шпрот', 'кильк', 'сардин', 'скумбр', 'лосос', 'семга', 'форел', 'тунец', 'треск', 'минтай', 'хек', 'пресерв'] },
+  mayo: { q: ['Майонез'], unit: 'уп', base: 90, pack: [400, 'г'] },
+  ketchup: { q: ['Кетчуп'], unit: 'уп', base: 90, pack: [400, 'г'] },
+  cocoa: { q: ['Какао'], unit: 'уп', base: 150, pack: [100, 'г'] },
+  nuts: { q: ['Орехи'], unit: 'уп', base: 250, pack: [200, 'г'], neg: ['арахис', 'глазур', 'смесь', 'подарочн'] },
+  peanutbutter: { q: ['Арахисовая паста'], unit: 'уп', base: 200, pack: [250, 'г'] },
+  tuna: { q: ['Тунец консервированный'], unit: 'шт', base: 120, can: true, neg: ['икра', 'молок', 'шпрот', 'кильк', 'сардин', 'скумбр', 'лосос', 'семга', 'форел', 'сельд', 'треск', 'минтай', 'хек', 'пресерв'] },
 };
 
-/** Official sites. `json` endpoints are tried first, then the search page. */
+// Words that mean "this is not the raw product we are looking for": dishes,
+// sweets, drinks, processed foods, household goods, cosmetics, pet food, garden.
+const GLOBAL_NEG = [
+  'соус', 'кетчуп', 'майонез', 'горчиц', 'хрен', 'аджик', 'уксус', 'маринад', 'приправ', 'специ', 'порошок', 'кубик', 'бульон',
+  'суп', 'борщ', 'салат', 'готово', 'блюдо', 'набор', 'закуск', 'снек', 'чипсы', 'сухарик', 'гренк', 'хлебц', 'батончик', 'мюсли', 'гранол', 'каша',
+  'десерт', 'крем', 'торт', 'пирог', 'печенье', 'вафел', 'конфет', 'шоколад', 'карамел', 'мармелад', 'зефир', 'халва', 'пастил', 'суфле', 'пудинг', 'мусс', 'желе', 'морожен',
+  'напиток', 'коктейл', 'смузи', 'сироп', 'сок', 'компот', 'варень', 'джем', 'повидл', 'чай', 'кофе', 'какао', 'цикорий',
+  'тесто', 'блинчик', 'оладь', 'вареник', 'пельмен', 'манты', 'хинкали', 'чебурек', 'пицц', 'лапша', 'панировк', 'кляр', 'сэндвич', 'бургер', 'хот-дог', 'шаурма', 'пирож', 'кекс', 'рулет', 'круассан', 'слойк', 'пончик', 'бейгл', 'маффин', 'корж', 'бисквит', 'запеканк', 'сырник',
+  'колбас', 'сосиск', 'ветчин', 'паштет', 'риет', 'наггетс', 'котлет', 'тефтел', 'фрикадел', 'голубц', 'шашлык', 'холодец', 'студень',
+  'консерв', 'заморож', 'сушен', 'жарен', 'копчен', 'солен', 'малосол', 'слабосол', 'вялен', 'нарезк', 'маринов', 'квашен', 'корейск',
+  'заменител', 'растительн', 'соев', 'кокос', 'овсян', 'миндальн', 'рисов', 'гречнев', 'безлактоз', 'топлен', 'сгущен', 'сухое', 'сухой',
+  'пюре', 'паста', 'намазк',
+  'космет', 'шампун', 'мыло', 'лосьон', 'маск', 'скраб', 'гель', 'пена', 'средств', 'моющ', 'чист', 'освеж', 'аромат', 'свеча', 'бумага', 'салфетк', 'подушк', 'матрас', 'наволочк', 'игрушк', 'корм', 'семена', 'рассада', 'саженц', 'грунт', 'удобрен', 'горшок', 'кашпо',
+  'спрей', 'фритюр', 'кулинар', 'маргарин', 'спред', 'сало', 'бекон', 'смалец', 'шпик',
+];
+
+/** Official sites. `search` is the chain adapter; `page`/`json` feed the generic fallback. */
 const STORES = {
   magnit: {
-    name: 'Магнит', site: 'https://magnit.ru',
-    json: [(q) => `https://magnit.ru/webgate/api/v2/goods/search?query=${q}&limit=12&offset=0`],
-    page: (q) => `https://magnit.ru/search/?query=${q}`,
+    name: 'Магнит', site: 'https://magnit.ru', search: magnitSearch,
+    json: [], page: (q) => `https://magnit.ru/search/?query=${q}`,
   },
   pyaterochka: {
     name: 'Пятёрочка', site: 'https://5ka.ru',
@@ -53,80 +123,396 @@ const STORES = {
   },
   chizhik: {
     name: 'Чижик', site: 'https://chizhik.club',
-    json: [(q) => `https://chizhik.club/api/v1/products/?search=${q}&limit=12`],
-    page: (q) => `https://chizhik.club/search/?q=${q}`,
+    json: [], page: (q) => `https://chizhik.club/search/?q=${q}`,
   },
   diksi: {
     name: 'Дикси', site: 'https://dixy.ru',
-    json: [(q) => `https://dixy.ru/api/v2/products/search?query=${q}&limit=12`],
+    json: [(q) => `https://dixy.ru/ajax/listing-json.php?search=${q}&limit=12`],
     page: (q) => `https://dixy.ru/search/?q=${q}`,
   },
   perekrestok: {
     name: 'Перекрёсток', site: 'https://www.perekrestok.ru',
-    json: [(q) => `https://www.perekrestok.ru/api/v2/5/search?query=${q}&limit=12`],
-    page: (q) => `https://www.perekrestok.ru/search/?text=${q}`,
+    json: [], page: (q) => `https://www.perekrestok.ru/search/?text=${q}`,
   },
   lenta: {
     name: 'Лента', site: 'https://lenta.com',
-    json: [(q) => `https://lenta.com/api/v2/search?query=${q}&limit=12`],
-    page: (q) => `https://lenta.com/search/?text=${q}`,
+    json: [], page: (q) => `https://lenta.com/search/?text=${q}`,
   },
   auchan: {
-    name: 'Ашан', site: 'https://www.auchan.ru',
-    json: [],
-    page: (q) => `https://www.auchan.ru/search/?text=${q}`,
+    name: 'Ашан', site: 'https://www.auchan.ru', search: auchanSearch,
+    json: [], page: (q) => `https://www.auchan.ru/search/?text=${q}`,
   },
   vkusvill: {
-    name: 'ВкусВилл', site: 'https://vkusvill.ru',
-    json: [(q) => `https://vkusvill.ru/api/v1/search/?q=${q}&limit=12`],
-    page: (q) => `https://vkusvill.ru/search/?q=${q}`,
+    name: 'ВкусВилл', site: 'https://vkusvill.ru', search: vkusvillSearch,
+    json: [], page: (q) => `https://vkusvill.ru/search/?q=${q}`,
   },
   svetofor: {
     name: 'Светофор', site: 'https://svetoforonline.ru',
-    json: [],
-    page: (q) => `https://svetoforonline.ru/search/?q=${q}`,
+    json: [], page: (q) => `https://svetoforonline.ru/search/?q=${q}`,
   },
   verniy: {
     name: 'Верный', site: 'https://verno-info.ru',
-    json: [],
-    page: (q) => `https://verno-info.ru/search/?q=${q}`,
+    json: [], page: (q) => `https://verno-info.ru/search/?q=${q}`,
   },
   monetka: {
     name: 'Монетка', site: 'https://www.monetka.ru',
-    json: [],
-    page: (q) => `https://www.monetka.ru/search/?q=${q}`,
+    json: [], page: (q) => `https://www.monetka.ru/search/?q=${q}`,
   },
   okei: {
     name: 'Окей', site: 'https://www.okeydostavka.ru',
-    json: [(q) => `https://www.okeydostavka.ru/api/v2/search?query=${q}&limit=12`],
-    page: (q) => `https://www.okeydostavka.ru/search/?text=${q}`,
+    json: [], page: (q) => `https://www.okeydostavka.ru/search/?text=${q}`,
   },
   globus: {
-    name: 'Глобус', site: 'https://online.globus.ru',
-    json: [(q) => `https://online.globus.ru/api/v2/search?query=${q}&limit=12`],
-    page: (q) => `https://online.globus.ru/search/?q=${q}`,
+    name: 'Глобус', site: 'https://www.globus.ru', search: globusSearch,
+    json: [], page: (q) => `https://www.globus.ru/search?q=${q}`,
   },
 };
 
+const PROBE_HOSTS = new Set([
+  'magnit.ru', '5ka.ru', 'chizhik.club', 'app.chizhik.club', 'dixy.ru', 'www.perekrestok.ru', 'lenta.com',
+  'www.auchan.ru', 'vkusvill.ru', 'mcp.vkusvill.ru', 'svetoforonline.ru', 'verno-info.ru', 'verno-dostavka.ru',
+  'www.monetka.ru', 'www.okeydostavka.ru', 'www.globus.ru', 'online.globus.ru',
+]);
+
 // ----------------------------------------------------------------- helpers
 const cache = new Map();
+const health = new Map(); // store -> { fail, until }
 
 function num(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (typeof v !== 'string') return null;
-  const s = v.replace(/\s| |₽|руб\.?/gi, '').replace(',', '.');
+  const s = v.replace(/\s| |₽|руб\.?/gi, '').replace(',', '.');
   if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
 }
+const kop = (v) => { const n = num(v); return n === null || n <= 0 ? null : Math.round(n) / 100; };
+const round2 = (v) => Math.round(v * 100) / 100;
 
 function norm(s) {
   return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/gi, ' ').trim();
 }
+const STEM_FIX = { яйца: 'яйц', яйцо: 'яйц' };
 function stems(query) {
-  return norm(query).split(' ').filter((t) => t.length >= 3).map((t) => (t.length > 5 ? t.slice(0, 5) : t));
+  return norm(query).split(' ').filter((t) => t.length >= 3).map((t) => STEM_FIX[t] || (t.length > 4 ? t.slice(0, 4) : t));
+}
+function negatives(spec, query) {
+  const q = norm(query);
+  const keep = spec.keep || [];
+  const base = GLOBAL_NEG.filter((w) => !q.includes(w) && !keep.includes(w));
+  return base.concat(spec.neg || []);
 }
 
+/** Pack size in a product title: "Молоко 3,2% 900 мл" -> { ml: 900 }. */
+const PACK_RE = /(\d+(?:[.,]\d+)?)\s*(килограмм|грамм|миллилитр|литр|кг|гр|мл|шт|штук|уп|пач|бут|бан|г|л)\.?(?![a-zа-я])/gi;
+function parsePack(text) {
+  if (!text) return null;
+  const t = String(text).toLowerCase().replace(/ё/g, 'е');
+  const out = { g: 0, ml: 0, pcs: 0 };
+  let found = false;
+  let m;
+  PACK_RE.lastIndex = 0;
+  while ((m = PACK_RE.exec(t))) {
+    const v = Number(m[1].replace(',', '.'));
+    if (!(v > 0)) continue;
+    const u = m[2];
+    if (u === 'кг' || u === 'килограмм') out.g = v * 1000;
+    else if (u === 'г' || u === 'гр' || u === 'грамм') out.g = v;
+    else if (u === 'л' || u === 'литр') out.ml = v * 1000;
+    else if (u === 'мл' || u === 'миллилитр') out.ml = v;
+    else out.pcs = v;
+    found = true;
+  }
+  const mm = /(\d+)\s*[xх×*]\s*(\d+(?:[.,]\d+)?)\s*(кг|гр|г|мл|л|шт)\.?(?![a-zа-я])/i.exec(t);
+  if (mm) {
+    const n = Number(mm[1]);
+    const v = Number(mm[2].replace(',', '.'));
+    const u = mm[3];
+    if (u === 'кг') out.g = n * v * 1000;
+    else if (u === 'г' || u === 'гр') out.g = n * v;
+    else if (u === 'л') out.ml = n * v * 1000;
+    else if (u === 'мл') out.ml = n * v;
+    else out.pcs = n * v;
+    found = true;
+  }
+  return found ? out : null;
+}
+
+/** Pack price -> price per catalogue unit. */
+function toUnit(c, spec) {
+  const pack = c.pack || parsePack(`${c.name} ${c.size || ''}`);
+  const conv = (p) => {
+    if (!(p > 0)) return 0;
+    const perKg = c.perKg > 0 ? c.perKg : pack && pack.g ? p / (pack.g / 1000) : null;
+    const perL = c.perL > 0 ? c.perL : pack && pack.ml ? p / (pack.ml / 1000) : null;
+    switch (spec.unit) {
+      case 'кг': return perKg || p;
+      case 'г': return (perKg || p) / 1000;
+      case 'л': return perL || p;
+      case 'уп': return p;
+      case 'шт': {
+        if (spec.can) return pack && pack.pcs > 1 ? p / pack.pcs : p;
+        if (pack && pack.pcs > 0) return p / pack.pcs;
+        return ((c.perKg > 0 ? c.perKg : pack && pack.g ? p / (pack.g / 1000) : p) * (spec.piece || 100)) / 1000;
+      }
+      case 'пуч': {
+        const g = spec.piece || 50;
+        if (c.perKg > 0) return (c.perKg * g) / 1000;
+        if (pack && pack.g) return (p * g) / pack.g;
+        return p;
+      }
+      default: return p;
+    }
+  };
+  const price = round2(conv(c.price));
+  const old = c.old > c.price ? round2(conv(c.old)) : 0;
+  return { price, old, pack };
+}
+
+/** Best live candidate for a catalogue product, or null. */
+function pick(cands, spec, query) {
+  const st = stems(query);
+  if (!st.length) return null;
+  const neg = negatives(spec, query);
+  const head = st[0];
+  const scored = [];
+  for (const c of cands) {
+    if (!(c.price > 0) || c.inStock === false) continue;
+    const words = norm(c.name).split(' ');
+    if (!st.every((s) => words.some((w) => w.startsWith(s)))) continue;
+    if (!words.slice(0, 3).some((w) => w.startsWith(head))) continue;
+    if (neg.some((n) => (n.endsWith('=') ? words.includes(n.slice(0, -1)) : words.some((w) => w.startsWith(n))))) continue;
+    const u = toUnit(c, spec);
+    if (!(u.price > 0)) continue;
+    const ratio = u.price / spec.base;
+    if (ratio < 0.12 || ratio > 8) continue; // implausible for this product — likely a wrong match
+    let score = 100 - Math.min(60, c.name.length / 2);
+    const pk = u.pack;
+    if (spec.unit === 'уп' && spec.pack) {
+      const want = spec.pack[0] * (spec.pack[1] === 'кг' ? 1000 : spec.pack[1] === 'л' ? 1000 : 1);
+      const have = spec.pack[1] === 'шт' ? pk && pk.pcs : spec.pack[1] === 'л' ? pk && pk.ml : pk && pk.g;
+      score -= have ? Math.min(60, Math.abs(Math.log(have / want)) * 50) : 25;
+    } else if ((spec.unit === 'кг' || spec.unit === 'л') && pk) {
+      const have = spec.unit === 'кг' ? pk.g : pk.ml;
+      if (have) score -= Math.min(20, Math.abs(Math.log(have / 1000)) * 10);
+    }
+    if (c.perKg > 0 || c.perL > 0) score += 5;
+    scored.push({ c, u, score });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const top = scored[0];
+  return top ? { name: top.c.name, price: top.u.price, old: top.u.old, packPrice: round2(top.c.price), source: top.c.url || '' } : null;
+}
+
+async function req(url, { method = 'GET', headers = {}, body, accept = '*/*', timeout = TIMEOUT_MS } = {}) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeout);
+  try {
+    const res = await fetch(url, {
+      method,
+      signal: ctl.signal,
+      redirect: 'follow',
+      headers: { 'User-Agent': UA, Accept: accept, 'Accept-Language': 'ru-RU,ru;q=0.9', ...headers },
+      ...(body ? { body } : {}),
+    });
+    const text = await res.text();
+    return { status: res.status, type: res.headers.get('content-type') || '', text, headers: res.headers };
+  } catch (e) {
+    return { status: 0, type: '', text: '', error: String(e && e.name === 'AbortError' ? 'timeout' : e) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------- adapters
+/** Магнит: public webgate v2 JSON search (prices in kopecks). */
+async function magnitSearch(query) {
+  const url = 'https://magnit.ru/webgate/v2/goods/search';
+  const r = await req(url, {
+    method: 'POST',
+    accept: 'application/json, text/plain, */*',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://magnit.ru', Referer: 'https://magnit.ru/' },
+    body: JSON.stringify({
+      term: query,
+      pagination: { limit: 24, offset: 0 },
+      sort: { order: 'desc', type: 'popularity' },
+      storeCode: MAGNIT_STORE,
+      storeType: '1',
+      catalogType: '1',
+      includeAdultGoods: true,
+    }),
+  });
+  const cands = [];
+  if (r.status === 200) {
+    try {
+      for (const it of JSON.parse(r.text).items || []) {
+        const price = kop(it.price);
+        if (!price) continue;
+        const w = it.weighted && it.weighted.isWeighted ? it.weighted : null;
+        cands.push({
+          name: it.name || '',
+          price,
+          old: kop(it.promotion && it.promotion.oldPrice) || 0,
+          perKg: w ? kop(w.unitPrice) || 0 : 0,
+          inStock: it.isMissing !== true && !(typeof it.quantity === 'number' && it.quantity <= 0),
+          url,
+        });
+      }
+    } catch { /* not JSON */ }
+  }
+  return { cands, attempts: [{ url, kind: 'json', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error }] };
+}
+
+/** Ашан: POST /v1/search (prices in roubles). */
+async function auchanSearch(query) {
+  const url = `https://www.auchan.ru/v1/search?merchantId=${AUCHAN_MERCHANT}&page=1&perPage=60`;
+  const r = await req(url, {
+    method: 'POST',
+    accept: 'application/json, text/plain, */*',
+    headers: { 'Content-Type': 'application/json', Origin: 'https://www.auchan.ru', Referer: 'https://www.auchan.ru/' },
+    body: JSON.stringify({ query }),
+  });
+  const cands = [];
+  if (r.status === 200) {
+    try {
+      const groups = JSON.parse(r.text).items || [];
+      const products = [];
+      for (const g of groups) {
+        if (Array.isArray(g.products)) products.push(...g.products);
+        else if (g && (g.code || g.name)) products.push(g);
+      }
+      for (const p of products) {
+        const price = num(p.price && p.price.value);
+        if (!price) continue;
+        const per = String((p.price && p.price.per) || 'item');
+        cands.push({
+          name: p.name || '',
+          size: p.package_display || '',
+          price,
+          old: num(p.oldPrice && p.oldPrice.value) || 0,
+          perKg: per === 'weight_100g' ? price * 10 : per === 'kg' || per === 'weight_kg' ? price : 0,
+          inStock: !(p.stock && p.stock.not_available),
+          url,
+        });
+      }
+    } catch { /* not JSON */ }
+  }
+  return { cands, attempts: [{ url, kind: 'json', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error }] };
+}
+
+function nextData(html) {
+  const m = /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i.exec(html || '');
+  if (!m) return null;
+  try { return JSON.parse(m[1]); } catch { return null; }
+}
+
+/** Глобус: Next.js SSR search page, catalog state in __NEXT_DATA__ (kopecks). */
+async function globusSearch(query) {
+  const url = `https://www.globus.ru/search?q=${encodeURIComponent(query)}`;
+  const r = await req(url, { accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8' });
+  const cands = [];
+  if (r.status === 200) {
+    const nd = nextData(r.text);
+    const queries = nd && nd.props && nd.props.pageProps && nd.props.pageProps.dehydratedState && nd.props.pageProps.dehydratedState.queries;
+    const q = Array.isArray(queries) ? queries.find((x) => Array.isArray(x.queryKey) && x.queryKey[0] === 'catalog-search-result') : null;
+    const page = q && q.state && q.state.data && Array.isArray(q.state.data.pages) ? q.state.data.pages[0] : null;
+    const items = page && page.data && page.data.products && page.data.products.items;
+    for (const it of Array.isArray(items) ? items : []) {
+      const pr = it.price_representation || {};
+      const main = kop(pr.main_value != null ? pr.main_value : it.price);
+      const add = kop(pr.additional_value != null ? pr.additional_value : it.cost);
+      if (!main) continue;
+      const name = [it.name_optional, it.name_required].filter(Boolean).join(' ') || it.name || '';
+      cands.push({
+        name,
+        size: it.weight_text || '',
+        price: main,
+        old: add && add > main ? add : 0,
+        inStock: it.active !== false && !(typeof it.quantity_max === 'number' && it.quantity_max <= 0),
+        url,
+      });
+    }
+  }
+  return { cands, attempts: [{ url, kind: 'html', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error }] };
+}
+
+function collect(node, out, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 16) return;
+  if (Array.isArray(node)) {
+    for (const x of node) collect(x, out, depth + 1);
+    return;
+  }
+  const name = typeof node.name === 'string' && node.name.length > 2 ? node.name : null;
+  if (name) {
+    const pr = node.price;
+    let price = null;
+    let old = 0;
+    if (typeof pr === 'number' || typeof pr === 'string') price = num(pr);
+    else if (pr && typeof pr === 'object') {
+      price = num(pr.current != null ? pr.current : pr.value != null ? pr.value : pr.price);
+      old = num(pr.old != null ? pr.old : pr.base != null ? pr.base : pr.regular) || 0;
+    }
+    if (price) out.push({ name, price, old, url: typeof node.url === 'string' ? node.url : '' });
+  }
+  for (const v of Object.values(node)) {
+    if (v && typeof v === 'object') collect(v, out, depth + 1);
+  }
+}
+
+function parseMcp(text) {
+  const bodies = [];
+  if (/^\s*[{[]/.test(text)) bodies.push(text);
+  for (const line of text.split('\n')) {
+    const m = /^data:\s*(.+)$/.exec(line.trim());
+    if (m) bodies.push(m[1]);
+  }
+  for (const b of bodies) {
+    try {
+      const j = JSON.parse(b);
+      const content = j && j.result && j.result.content;
+      if (!Array.isArray(content)) continue;
+      for (const c of content) {
+        if (typeof c.text !== 'string') continue;
+        const out = [];
+        collect(JSON.parse(c.text), out);
+        if (out.length) return out;
+      }
+    } catch { /* next body */ }
+  }
+  return [];
+}
+
+/** ВкусВилл: the chain's public MCP server (no auth), JSON-RPC over HTTP. */
+async function vkusvillSearch(query) {
+  const url = 'https://mcp.vkusvill.ru/mcp';
+  const r = await req(url, {
+    method: 'POST',
+    accept: 'application/json, text/event-stream',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'vkusvill_products_search', arguments: { q: query, mode: 'full', limit: 20, page: 1, vvonly: 0 } },
+    }),
+  });
+  let cands = r.status === 200 ? parseMcp(r.text) : [];
+  const attempts = [{ url, kind: 'mcp', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error }];
+  if (!cands.length && r.status === 200) {
+    // fall back to the public search page (JSON-LD / __NEXT_DATA__)
+    const page = `https://vkusvill.ru/search/?q=${encodeURIComponent(query)}`;
+    const h = await req(page, { accept: 'text/html,application/xhtml+xml' });
+    const out = [];
+    for (const b of htmlBlocks(h.text)) {
+      try { collect(JSON.parse(b), out); } catch { /* skip */ }
+    }
+    cands = out;
+    attempts.push({ url: page, kind: 'html', status: h.status, type: h.type, bytes: h.text.length, candidates: cands.length, error: h.error });
+  }
+  return { cands: cands.map((c) => ({ ...c, url: c.url || url })), attempts };
+}
+
+// ------------------------------------------------- generic fallback adapter
 const NAME_KEYS = ['name', 'title', 'productname', 'product_name', 'goodsname', 'goods_name', 'itemname', 'nm', 'text'];
 const OLD_RE = /(old|regular|base|list|normal|before|withoutdiscount|priceold|ценадо)/i;
 const PRICE_RE = /(price|cost|цена|sum)/i;
@@ -177,11 +563,10 @@ function nameOf(o) {
   return null;
 }
 
-/** Walk any JSON shape and collect {name, price, old} candidates. */
-function collect(node, out, depth = 0) {
+function collectGeneric(node, out, depth = 0) {
   if (!node || typeof node !== 'object' || depth > 14) return;
   if (Array.isArray(node)) {
-    for (const x of node) collect(x, out, depth + 1);
+    for (const x of node) collectGeneric(x, out, depth + 1);
     return;
   }
   const name = nameOf(node);
@@ -190,96 +575,89 @@ function collect(node, out, depth = 0) {
     if (pr) out.push({ name, ...pr });
   }
   for (const v of Object.values(node)) {
-    if (v && typeof v === 'object') collect(v, out, depth + 1);
+    if (v && typeof v === 'object') collectGeneric(v, out, depth + 1);
   }
 }
 
-function bestMatch(cands, query) {
-  const st = stems(query);
-  if (!st.length) return null;
-  let best = null;
-  for (const c of cands) {
-    const n = norm(c.name);
-    let score = 0;
-    for (const s of st) if (n.includes(s)) score++;
-    if (score < st.length) continue; // every meaningful word of the query must be there
-    const exact = n === norm(query) ? 1 : 0;
-    const rank = score * 10 + exact * 5 - Math.min(40, n.length) / 100;
-    if (!best || rank > best.rank) best = { ...c, rank };
-  }
-  return best;
-}
-
-async function get(url, accept) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      signal: ctl.signal,
-      redirect: 'follow',
-      headers: { 'User-Agent': UA, Accept: accept, 'Accept-Language': 'ru-RU,ru;q=0.9' },
-    });
-    const text = await res.text();
-    return { status: res.status, type: res.headers.get('content-type') || '', text };
-  } catch (e) {
-    return { status: 0, type: '', text: '', error: String(e && e.name === 'AbortError' ? 'timeout' : e) };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-function jsonCandidates(text) {
-  const out = [];
-  try {
-    collect(JSON.parse(text), out);
-    return out;
-  } catch { /* not JSON */ }
-  return null;
-}
-
-/** JSON-LD and embedded JSON blobs from an HTML page. */
-function htmlCandidates(html) {
-  const out = [];
+function htmlBlocks(html) {
   const blocks = [];
   const reLd = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let m;
-  while ((m = reLd.exec(html))) blocks.push(m[1]);
+  while ((m = reLd.exec(html || ''))) blocks.push(m[1]);
   const reNext = /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/gi;
-  while ((m = reNext.exec(html))) blocks.push(m[1]);
-  for (const b of blocks) {
-    try { collect(JSON.parse(b), out); } catch { /* skip */ }
-  }
-  return out;
+  while ((m = reNext.exec(html || ''))) blocks.push(m[1]);
+  return blocks;
 }
 
+/** Any chain without a dedicated adapter: JSON endpoints, then the search page. */
+async function genericSearch(store, query) {
+  const q = encodeURIComponent(query);
+  const urls = [...(store.json || []).map((f) => [f(q), 'json']), [store.page(q), 'html']];
+  const attempts = [];
+  for (const [url, kind] of urls) {
+    const r = await req(url, { accept: kind === 'json' ? 'application/json, text/plain;q=0.8' : 'text/html,application/xhtml+xml' });
+    const cands = [];
+    if (r.status === 200 && r.text) {
+      if (kind === 'json') {
+        try { collectGeneric(JSON.parse(r.text), cands); } catch { for (const b of htmlBlocks(r.text)) { try { collectGeneric(JSON.parse(b), cands); } catch { /* skip */ } } }
+      } else {
+        for (const b of htmlBlocks(r.text)) {
+          try { collectGeneric(JSON.parse(b), cands); } catch { /* skip */ }
+        }
+      }
+    }
+    attempts.push({ url, kind, status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error });
+    if (cands.length) return { cands: cands.map((c) => ({ ...c, url })), attempts };
+  }
+  return { cands: [], attempts };
+}
+
+// ------------------------------------------------------------------ lookup
 async function lookup(storeId, id, diag) {
   const store = STORES[storeId];
-  const query = QUERIES[id];
+  const spec = SPEC[id];
   const key = `${storeId}:${id}`;
   const hit = cache.get(key);
   if (hit && Date.now() - hit.t < CACHE_TTL_MS) return hit.v;
 
+  const h = health.get(storeId);
+  const skipLive = h && h.until > Date.now();
   const attempts = [];
+  const tried = [];
   let found = null;
-  const urls = [...store.json.map((f) => [f(encodeURIComponent(query)), 'json']), [store.page(encodeURIComponent(query)), 'html']];
-  for (const [url, kind] of urls) {
-    const r = await get(url, kind === 'json' ? 'application/json, text/plain;q=0.8' : 'text/html,application/xhtml+xml');
-    let cands = null;
-    if (r.status === 200 && r.text) {
-      cands = kind === 'json' ? jsonCandidates(r.text) : htmlCandidates(r.text);
-      if (cands === null) cands = htmlCandidates(r.text);
-      if (cands && cands.length) {
-        const b = bestMatch(cands, query);
-        if (b) { found = { ...b, url }; break; }
-      }
+  if (!skipLive) {
+    for (const query of spec.q) {
+      tried.push(query);
+      const res = store.search ? await store.search(query) : await genericSearch(store, query);
+      attempts.push(...res.attempts);
+      found = pick(res.cands, spec, query);
+      if (found) break;
+      if (res.cands.length) break; // the site answered, it simply has no such product
     }
-    attempts.push({ url, kind, status: r.status, type: r.type, bytes: r.text ? r.text.length : 0, candidates: cands ? cands.length : -1, error: r.error });
   }
-  if (diag) diag.push({ id, query, attempts, found: found ? { name: found.name, price: found.price, old: found.old } : null });
+  if (diag) {
+    diag.push({
+      id,
+      query: tried.join(' | ') || '(пропущено: сайт недоступен)',
+      unit: spec.unit,
+      attempts,
+      found: found ? { name: found.name, price: found.price, old: found.old, pack: found.packPrice } : null,
+    });
+  }
 
   const value = found
-    ? { id, query, name: found.name, price: found.price, old: found.old, live: true, source: found.url }
-    : { id, query, price: 0, old: 0, live: false, source: '' };
+    ? { id, query: tried[0], name: found.name, price: found.price, old: found.old, pack: found.packPrice, unit: spec.unit, live: true, source: found.source }
+    : { id, query: spec.q[0], name: '', price: 0, old: 0, pack: 0, unit: spec.unit, live: false, source: '' };
+
+  // remember chains that are down so the next request does not burn the time budget on them
+  const answered = attempts.some((a) => a.status === 200);
+  if (!skipLive) {
+    if (answered) health.set(storeId, { fail: 0, until: 0 });
+    else {
+      const fail = (h ? h.fail : 0) + 1;
+      health.set(storeId, { fail, until: fail >= 4 ? Date.now() + 10 * 60 * 1000 : 0 });
+    }
+  }
   cache.set(key, { t: Date.now(), v: value });
   return value;
 }
@@ -290,7 +668,11 @@ async function pool(ids, worker, deadline) {
   const run = async () => {
     while (i < ids.length) {
       const idx = i++;
-      if (Date.now() > deadline) { out[idx] = { id: ids[idx], query: QUERIES[ids[idx]], price: 0, old: 0, live: false, source: '' }; continue; }
+      if (Date.now() > deadline) {
+        const spec = SPEC[ids[idx]];
+        out[idx] = { id: ids[idx], query: spec.q[0], name: '', price: 0, old: 0, pack: 0, unit: spec.unit, live: false, source: '' };
+        continue;
+      }
       out[idx] = await worker(ids[idx]);
     }
   };
@@ -298,6 +680,7 @@ async function pool(ids, worker, deadline) {
   return out;
 }
 
+// ----------------------------------------------------------------- handler
 export default async function handler(req, res) {
   const url = new URL(req.url, 'http://localhost');
   const storeId = url.searchParams.get('store') || 'magnit';
@@ -307,9 +690,45 @@ export default async function handler(req, res) {
     res.status(400).json({ error: 'unknown_store', stores: Object.keys(STORES) });
     return;
   }
+
+  // diagnostics: look at what a chain's endpoint actually returns
+  const probe = url.searchParams.get('probe');
+  if (debug && probe) {
+    const out = [];
+    for (const raw of probe.split('|').slice(0, 8)) {
+      let u;
+      try { u = new URL(raw); } catch { out.push({ url: raw, error: 'bad_url' }); continue; }
+      if (u.protocol !== 'https:' || !PROBE_HOSTS.has(u.hostname)) { out.push({ url: raw, error: 'host_not_allowed' }); continue; }
+      if (u.hostname === 'mcp.vkusvill.ru') {
+        const q = url.searchParams.get('q') || 'творог';
+        const r = await req(u.toString(), {
+          method: 'POST',
+          accept: 'application/json, text/event-stream',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'vkusvill_products_search', arguments: { q, mode: 'full', limit: 5, page: 1, vvonly: 0 } } }),
+        });
+        out.push({ url: u.toString(), status: r.status, type: r.type, bytes: r.text.length, error: r.error, head: r.text.slice(0, 2500) });
+        continue;
+      }
+      const r = await req(u.toString(), { accept: 'text/html,application/json;q=0.9,*/*;q=0.8' });
+      out.push({
+        url: u.toString(),
+        status: r.status,
+        type: r.type,
+        bytes: r.text.length,
+        error: r.error,
+        markers: { next: /__NEXT_DATA__/.test(r.text), ld: /application\/ld\+json/.test(r.text), prices: (r.text.match(/\d+[.,]\d{2}\s*(₽|руб)/gi) || []).slice(0, 12) },
+        head: r.text.replace(/\s+/g, ' ').slice(0, 900),
+      });
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json({ probe: out });
+    return;
+  }
+
   const raw = (url.searchParams.get('ids') || '').split(',').map((s) => s.trim()).filter(Boolean);
-  let ids = raw.filter((id) => Object.prototype.hasOwnProperty.call(QUERIES, id));
-  if (!ids.length) ids = Object.keys(QUERIES);
+  let ids = raw.filter((id) => Object.prototype.hasOwnProperty.call(SPEC, id));
+  if (!ids.length) ids = Object.keys(SPEC);
   ids = [...new Set(ids)].slice(0, MAX_IDS);
 
   const diag = debug ? [] : null;
@@ -317,7 +736,9 @@ export default async function handler(req, res) {
   const items = await pool(ids, (id) => lookup(storeId, id, diag), deadline);
   const live = items.filter((x) => x.live).length;
 
-  res.setHeader('Cache-Control', 'public, max-age=300, stale-while-revalidate=900');
+  res.setHeader('Cache-Control', url.searchParams.get('fresh') === '1'
+    ? 'no-store'
+    : 'public, max-age=60, s-maxage=600, stale-while-revalidate=3600');
   res.status(200).json({
     store: storeId,
     storeName: store.name,
@@ -330,3 +751,5 @@ export default async function handler(req, res) {
     ...(debug ? { diagnostics: diag } : {}),
   });
 }
+
+export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, parseMcp, genericSearch };

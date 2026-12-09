@@ -419,8 +419,8 @@ async function startBuild() {
 function priceChip() {
   const name = storeName();
   if (PRICE.state === 'loading') return `<button class="pricechip" data-act="refresh-prices">⏳ Обновляем цены…</button>`;
-  if (PRICE.state === 'live') return `<button class="pricechip live" data-act="refresh-prices" title="Цены получены с официального сайта сети"><span class="badge-live"></span>Цены онлайн · ${esc(name)}</button>`;
-  if (PRICE.state === 'model') return `<button class="pricechip model" data-act="refresh-prices" title="Официальный сайт не ответил — расчёт по каталогу">Цены: каталог · ${esc(name)} ↻</button>`;
+  if (PRICE.state === 'live') return `<button class="pricechip live" data-act="refresh-prices" title="Цены получены с официального сайта сети (${PRICE.live} из ${PRICE.total} позиций)"><span class="badge-live"></span>Цены онлайн · ${esc(name)} · ${PRICE.live}/${PRICE.total}</button>`;
+  if (PRICE.state === 'model') return `<button class="pricechip model" data-act="refresh-prices" title="Официальный сайт сети не ответил — расчёт по каталогу">Цены: каталог · ${esc(name)} ↻</button>`;
   return `<button class="pricechip model" data-act="refresh-prices">Цены · ${esc(name)} ↻</button>`;
 }
 
@@ -948,10 +948,11 @@ async function refreshPrices(ids, opts = {}) {
   PRICE = { ...PRICE, state: 'loading', store: sid };
   if (!opts.silent && SCREEN === 'app') renderApp();
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 9000);
+  const timer = setTimeout(() => ctl.abort(), 17000);
   try {
     const qs = new URLSearchParams({ store: sid });
     if (ids && ids.length) qs.set('ids', ids.join(','));
+    if (!opts.silent) qs.set('fresh', '1'); // a manual refresh skips the CDN cache
     const res = await fetch(`/api/prices?${qs}`, { signal: ctl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
@@ -975,7 +976,7 @@ async function refreshPrices(ids, opts = {}) {
   }
   if (SCREEN === 'app') renderApp();
   if (opts.toast !== false && !opts.silent) {
-    toast(PRICE.state === 'live' ? `Цены обновлены: ${PRICE.live} поз. с сайта «${storeName()}»` : 'Официальный сайт не ответил — цены по каталогу');
+    toast(PRICE.state === 'live' ? `Цены с сайта «${storeName()}»: ${PRICE.live} из ${PRICE.total} поз.` : `Сайт «${storeName()}» не ответил — цены по каталогу`);
   }
 }
 
