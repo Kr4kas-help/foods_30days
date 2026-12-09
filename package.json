@@ -1,0 +1,14 @@
+{
+  "name": "legkost",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Лёгкость — планирование питания под бюджет. Движок на Rust (WASM) + статичный фронтенд.",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/build.mjs && node scripts/serve.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
