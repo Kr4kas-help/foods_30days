@@ -239,12 +239,12 @@ function parsePack(text) {
 }
 
 /** Pack price -> price per catalogue unit. */
-function toUnit(c, spec) {
-  const pack = c.pack || parsePack(`${c.name} ${c.size || ''}`);
-  const conv = (p) => {
+function toUnit(c0, spec) {
+  const pack = c0.pack || parsePack(`${c0.name} ${c0.size || ''}`);
+  const conv = (c, p) => {
     if (!(p > 0)) return 0;
     const perKg = c.perKg > 0 ? c.perKg : pack && pack.g ? p / (pack.g / 1000) : null;
-    const perL = c.perL > 0 ? c.perL : pack && pack.ml ? p / (pack.ml / 1000) : null;
+    const perL = c.perL > 0 ? c.perL : pack && (pack.ml || pack.g) ? p / ((pack.ml || pack.g) / 1000) : null;
     switch (spec.unit) {
       case 'кг': return perKg || p;
       case 'г': return (perKg || p) / 1000;
@@ -264,8 +264,12 @@ function toUnit(c, spec) {
       default: return p;
     }
   };
-  const price = round2(conv(c.price));
-  const old = c.old > c.price ? round2(conv(c.old)) : 0;
+  const price = round2(conv(c0, c0.price));
+  // a weighted item quotes one shelf step (300 g of cheese), so its old price has to be rescaled the same way
+  let cOld = c0;
+  if (c0.old > c0.price && c0.perKg > 0) cOld = { ...c0, perKg: (c0.old * c0.perKg) / c0.price };
+  if (c0.old > c0.price && c0.perL > 0) cOld = { ...c0, perL: (c0.old * c0.perL) / c0.price };
+  const old = c0.old > c0.price ? round2(conv(cOld, c0.old)) : 0;
   return { price, old, pack };
 }
 
@@ -286,22 +290,29 @@ function pick(cands, spec, query) {
     if (!(u.price > 0)) continue;
     const ratio = u.price / spec.base;
     if (ratio < 0.12 || ratio > 8) continue; // implausible for this product — likely a wrong match
-    let score = 100 - Math.min(60, c.name.length / 2);
-    const pk = u.pack;
+    scored.push({ c, u });
+  }
+  if (!scored.length) return null;
+  // The typical price of everything that matches: a plain product near the median is what a shopper means by "milk".
+  const sorted = scored.map((x) => x.u.price).sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+  for (const x of scored) {
+    const pk = x.u.pack;
+    x.score = 100 - Math.min(60, x.c.name.length / 2) - Math.min(60, Math.abs(Math.log(x.u.price / median)) * 40);
     if (spec.unit === 'уп' && spec.pack) {
-      const want = spec.pack[0] * (spec.pack[1] === 'кг' ? 1000 : spec.pack[1] === 'л' ? 1000 : 1);
-      const have = spec.pack[1] === 'шт' ? pk && pk.pcs : spec.pack[1] === 'л' ? pk && pk.ml : pk && pk.g;
-      score -= have ? Math.min(60, Math.abs(Math.log(have / want)) * 50) : 25;
+      const want = spec.pack[0] * (spec.pack[1] === 'кг' || spec.pack[1] === 'л' ? 1000 : 1);
+      const have = spec.pack[1] === 'шт' ? pk && pk.pcs : spec.pack[1] === 'л' ? pk && (pk.ml || pk.g) : pk && pk.g;
+      x.score -= have ? Math.min(60, Math.abs(Math.log(have / want)) * 50) : 25;
     } else if ((spec.unit === 'кг' || spec.unit === 'л') && pk) {
-      const have = spec.unit === 'кг' ? pk.g : pk.ml;
-      if (have) score -= Math.min(20, Math.abs(Math.log(have / 1000)) * 10);
+      const have = spec.unit === 'кг' ? pk.g : pk.ml || pk.g;
+      if (have) x.score -= Math.min(20, Math.abs(Math.log(have / 1000)) * 10);
     }
-    if (c.perKg > 0 || c.perL > 0) score += 5;
-    scored.push({ c, u, score });
+    if (x.c.perKg > 0 || x.c.perL > 0) x.score += 5;
   }
   scored.sort((a, b) => b.score - a.score);
   const top = scored[0];
-  return top ? { name: top.c.name, price: top.u.price, old: top.u.old, packPrice: round2(top.c.price), source: top.c.url || '' } : null;
+  return { name: top.c.name, price: top.u.price, old: top.u.old, packPrice: round2(top.c.price), source: top.c.url || '' };
 }
 
 async function req(url, { method = 'GET', headers = {}, body, accept = '*/*', timeout = TIMEOUT_MS } = {}) {
@@ -482,22 +493,64 @@ function parseMcp(text) {
   return [];
 }
 
-/** ВкусВилл: the chain's public MCP server (no auth), JSON-RPC over HTTP. */
-async function vkusvillSearch(query) {
+const MCP_HEADERS = { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2025-03-26' };
+let vkusvillSession = { id: '', until: 0 };
+
+function mcpBody(text) {
+  const bodies = [];
+  if (/^\s*[{[]/.test(text)) bodies.push(text);
+  for (const line of text.split('\n')) {
+    const m = /^data:\s*(.+)$/.exec(line.trim());
+    if (m) bodies.push(m[1]);
+  }
+  for (const b of bodies) {
+    try { return JSON.parse(b); } catch { /* next */ }
+  }
+  return null;
+}
+
+async function vkusvillCall(query) {
   const url = 'https://mcp.vkusvill.ru/mcp';
-  const r = await req(url, {
+  const args = { q: query, mode: 'full', limit: 20, page: 1, vvonly: 0 };
+  const call = (id) => req(url, {
     method: 'POST',
     accept: 'application/json, text/event-stream',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      id: 1,
-      method: 'tools/call',
-      params: { name: 'vkusvill_products_search', arguments: { q: query, mode: 'full', limit: 20, page: 1, vvonly: 0 } },
-    }),
+    headers: { ...MCP_HEADERS, ...(vkusvillSession.id ? { 'Mcp-Session-Id': vkusvillSession.id } : {}) },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vkusvill_products_search', arguments: args } }),
   });
+  if (vkusvillSession.id && vkusvillSession.until < Date.now()) vkusvillSession = { id: '', until: 0 };
+  if (!vkusvillSession.id) {
+    const init = await req(url, {
+      method: 'POST',
+      accept: 'application/json, text/event-stream',
+      headers: MCP_HEADERS,
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'legkost', version: '1.0' } } }),
+    });
+    const sid = init.headers && init.headers.get ? init.headers.get('mcp-session-id') : '';
+    if (init.status === 200 && sid) {
+      vkusvillSession = { id: sid, until: Date.now() + 10 * 60 * 1000 };
+      await req(url, {
+        method: 'POST',
+        accept: 'application/json, text/event-stream',
+        headers: { ...MCP_HEADERS, 'Mcp-Session-Id': sid },
+        body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+      });
+    }
+  }
+  return call();
+}
+
+/** ВкусВилл: the chain's public MCP server (no auth), JSON-RPC over streamable HTTP. */
+async function vkusvillSearch(query) {
+  const url = 'https://mcp.vkusvill.ru/mcp';
+  let r = await vkusvillCall(query);
+  if (r.status === 400 || r.status === 404) {
+    // the session may have expired on the server side — start a new one and try once more
+    vkusvillSession = { id: '', until: 0 };
+    r = await vkusvillCall(query);
+  }
   let cands = r.status === 200 ? parseMcp(r.text) : [];
-  const attempts = [{ url, kind: 'mcp', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error }];
+  const attempts = [{ url, kind: 'mcp', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, note: r.status !== 200 ? r.text.slice(0, 300) : (cands.length ? '' : r.text.slice(0, 300)) }];
   if (!cands.length && r.status === 200) {
     // fall back to the public search page (JSON-LD / __NEXT_DATA__)
     const page = `https://vkusvill.ru/search/?q=${encodeURIComponent(query)}`;
@@ -625,11 +678,13 @@ async function lookup(storeId, id, diag) {
   const attempts = [];
   const tried = [];
   let found = null;
+  let lastCands = null;
   if (!skipLive) {
     for (const query of spec.q) {
       tried.push(query);
       const res = store.search ? await store.search(query) : await genericSearch(store, query);
       attempts.push(...res.attempts);
+      lastCands = res.cands;
       found = pick(res.cands, spec, query);
       if (found) break;
       if (res.cands.length) break; // the site answered, it simply has no such product
@@ -642,6 +697,7 @@ async function lookup(storeId, id, diag) {
       unit: spec.unit,
       attempts,
       found: found ? { name: found.name, price: found.price, old: found.old, pack: found.packPrice } : null,
+      ...(lastCands ? { candidates: lastCands.slice(0, 12).map((c) => ({ name: c.name, price: round2(c.price), old: round2(c.old || 0), perKg: round2(c.perKg || 0), inStock: c.inStock !== false })) } : {}),
     });
   }
 
@@ -695,9 +751,10 @@ export default async function handler(req, res) {
   const probe = url.searchParams.get('probe');
   if (debug && probe) {
     const out = [];
-    for (const raw of probe.split('|').slice(0, 8)) {
+    for (const raw0 of probe.split('|').slice(0, 8)) {
+      const raw = /^https?:\/\//i.test(raw0) ? raw0 : `https://${raw0}`;
       let u;
-      try { u = new URL(raw); } catch { out.push({ url: raw, error: 'bad_url' }); continue; }
+      try { u = new URL(raw); } catch { out.push({ url: raw0, error: 'bad_url' }); continue; }
       if (u.protocol !== 'https:' || !PROBE_HOSTS.has(u.hostname)) { out.push({ url: raw, error: 'host_not_allowed' }); continue; }
       if (u.hostname === 'mcp.vkusvill.ru') {
         const q = url.searchParams.get('q') || 'творог';
