@@ -717,28 +717,56 @@ async function vkusvillOpen() {
   return vkusvillSession.opening;
 }
 
-async function vkusvillCall(query) {
+// The full answer carries composition, nutrition and pictures for every item (100+ KB for ten items);
+// the price fields are all that is needed. The server documents mode: full | short | custom.
+const VV_FIELDS = ['name', 'price', 'unit', 'weight', 'url'];
+let vkusvillMode = 'custom';
+
+async function vkusvillCall(query, mode = vkusvillMode) {
   const sid = await vkusvillOpen();
   return req('https://mcp.vkusvill.ru/mcp', {
     method: 'POST',
     accept: 'application/json, text/event-stream',
     headers: { ...MCP_HEADERS, ...(sid ? { 'Mcp-Session-Id': sid } : {}) },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vkusvill_products_search', arguments: { q: query, mode: 'full', limit: 10, page: 1, vvonly: 0 } } }),
+    body: JSON.stringify({
+      jsonrpc: '2.0', id: 2, method: 'tools/call',
+      params: { name: 'vkusvill_products_search', arguments: { q: query, mode, ...(mode === 'custom' ? { fields: VV_FIELDS } : {}), limit: 10, page: 1, vvonly: 0 } },
+    }),
   });
+}
+
+/** True when the server answered with a result (even an empty one), false when it refused the call. */
+function mcpAnswered(text) {
+  const body = mcpBody(text);
+  if (!body || body.error) return false;
+  for (const c of body.result && Array.isArray(body.result.content) ? body.result.content : []) {
+    if (typeof c.text !== 'string') continue;
+    try { if (JSON.parse(c.text).ok === true) return true; } catch { /* not JSON */ }
+  }
+  return false;
 }
 
 /** ВкусВилл: the chain's public MCP server (no auth), JSON-RPC over streamable HTTP. */
 async function vkusvillSearch(query) {
   const url = 'https://mcp.vkusvill.ru/mcp';
-  let r = await vkusvillCall(query);
+  let mode = vkusvillMode;
+  let r = await vkusvillCall(query, mode);
   if (r.status === 400 || r.status === 404) {
     // the session may have expired on the server side — start a new one and try once more
     vkusvillSession = { id: '', until: 0, opening: null };
-    r = await vkusvillCall(query);
+    r = await vkusvillCall(query, mode);
   }
   let cands = r.status === 200 ? parseMcp(r.text) : [];
+  if (mode === 'custom' && r.status === 200 && !cands.length && !mcpAnswered(r.text)) {
+    // the server did not accept the short answer — ask for the full one, and from now on
+    vkusvillMode = 'full';
+    mode = 'full';
+    r = await vkusvillCall(query, 'full');
+    cands = r.status === 200 ? parseMcp(r.text) : [];
+  }
   const discounts = Array.isArray(cands.discounts) ? cands.discounts : [];
-  const attempts = [{ url, kind: 'mcp', status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, note: r.status !== 200 ? r.text.slice(0, 300) : (cands.length ? '' : r.text.slice(0, 300)), ...(discounts.length ? { discounts } : {}), raw: r.status === 200 ? mcpRaw(r.text) : '' }];
+  const rate = r.headers && r.headers.get ? { limit: r.headers.get('x-ratelimit-limit'), remaining: r.headers.get('x-ratelimit-remaining'), reset: r.headers.get('x-ratelimit-reset') } : null;
+  const attempts = [{ url, kind: 'mcp', mode, status: r.status, type: r.type, bytes: r.text.length, candidates: cands.length, error: r.error, ...(rate && rate.limit ? { rate } : {}), note: r.status !== 200 ? r.text.slice(0, 300) : (cands.length ? '' : r.text.slice(0, 300)), ...(discounts.length ? { discounts } : {}), raw: r.status === 200 ? mcpRaw(r.text) : '' }];
   if (!cands.length && r.status !== 200) {
     // the MCP call itself failed: fall back to the public search page (JSON-LD / __NEXT_DATA__)
     const page = `https://vkusvill.ru/search/?q=${encodeURIComponent(query)}`;
@@ -1019,4 +1047,4 @@ export default async function handler(req, res) {
   });
 }
 
-export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, filterCands, choose, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, vkusvillItems, parseMcp, genericSearch };
+export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, filterCands, choose, stems, negatives, vkusvillReset: () => { vkusvillMode = 'custom'; vkusvillSession = { id: '', until: 0, opening: null }; }, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, vkusvillItems, parseMcp, genericSearch };
