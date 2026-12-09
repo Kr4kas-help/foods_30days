@@ -49,11 +49,11 @@ const SPEC = {
   potato: { q: ['Картофель'], unit: 'кг', base: 40, neg: ['пюре', 'фри', 'драник', 'крокет', 'крахмал', 'мука'] },
   onion: { q: ['Лук репчатый'], unit: 'кг', base: 50, neg: ['зелен', 'порей', 'лукович', 'севок', 'кольца'] },
   carrot: { q: ['Морковь'], unit: 'кг', base: 50, neg: ['корейск'] },
-  tomato: { q: ['Помидоры', 'Томаты'], unit: 'кг', base: 120, neg: ['томатн'] },
+  tomato: { q: ['Томаты', 'Помидоры'], unit: 'кг', base: 120, neg: ['томатн'] },
   cucumber: { q: ['Огурцы'], unit: 'кг', base: 120, neg: ['корнишон'] },
   cabbage: { q: ['Капуста'], unit: 'кг', base: 50, neg: ['брокколи', 'цветная', 'брюссельск', 'пекинск', 'савойск', 'краснокочан'] },
   beet: { q: ['Свёкла'], unit: 'кг', base: 60 },
-  broccoli: { q: ['Брокколи'], unit: 'г', base: 0.8 },
+  broccoli: { q: ['Брокколи'], unit: 'г', base: 0.8, keep: ['заморож'] },
   pepper: { q: ['Перец болгарский', 'Перец сладкий'], unit: 'шт', base: 70, piece: 150, neg: ['лечо', 'острый', 'чили', 'халапеньо', 'черный', 'чёрный', 'молотый', 'паприка'] },
   garlic: { q: ['Чеснок'], unit: 'шт', base: 25, piece: 50, neg: ['молотый', 'хлеб', 'тост'] },
   greens: { q: ['Укроп', 'Петрушка'], unit: 'пуч', base: 40, piece: 50 },
@@ -64,7 +64,7 @@ const SPEC = {
   orange: { q: ['Апельсины'], unit: 'кг', base: 90 },
   squash: { q: ['Тыква'], unit: 'кг', base: 60 },
   avocado: { q: ['Авокадо'], unit: 'шт', base: 120, piece: 200 },
-  corn: { q: ['Кукуруза консервированная', 'Кукуруза'], unit: 'шт', base: 70, can: true, neg: ['попкорн', 'мука', 'крупа', 'початок', 'кочан', 'вареная', 'вареный'] },
+  corn: { q: ['Кукуруза консервированная', 'Кукуруза'], unit: 'шт', base: 70, can: true, neg: ['хлоп', 'попкорн', 'мука', 'крупа', 'початк', 'кочан', 'вареная', 'вареный'] },
   ginger: { q: ['Имбирь'], unit: 'шт', base: 40, piece: 80, neg: ['молотый', 'леденц', 'пастилки'] },
   chili: { q: ['Перец острый', 'Перец чили'], unit: 'шт', base: 30, piece: 40, neg: ['молотый', 'халапеньо', 'черный', 'чёрный', 'паприка', 'болгарск', 'сладк'] },
   rice: { q: ['Рис'], unit: 'кг', base: 90, neg: ['ризотто', 'паэлья', 'суши', 'ролл'] },
@@ -89,7 +89,7 @@ const SPEC = {
   cocoa: { q: ['Какао'], unit: 'уп', base: 150, pack: [100, 'г'] },
   nuts: { q: ['Орехи'], unit: 'уп', base: 250, pack: [200, 'г'], neg: ['арахис', 'глазур', 'смесь', 'подарочн'] },
   peanutbutter: { q: ['Арахисовая паста'], unit: 'уп', base: 200, pack: [250, 'г'] },
-  tuna: { q: ['Тунец консервированный'], unit: 'шт', base: 120, can: true, neg: ['икра', 'молок', 'шпрот', 'кильк', 'сардин', 'скумбр', 'лосос', 'семга', 'форел', 'сельд', 'треск', 'минтай', 'хек', 'пресерв'] },
+  tuna: { q: ['Тунец консервированный', 'Тунец в собственном соку'], unit: 'шт', base: 120, can: true, neg: ['икра', 'молок', 'шпрот', 'кильк', 'сардин', 'скумбр', 'лосос', 'семга', 'форел', 'сельд', 'треск', 'минтай', 'хек', 'пресерв'] },
 };
 
 // Words that mean "this is not the raw product we are looking for": dishes,
@@ -109,6 +109,7 @@ const GLOBAL_NEG = [
   'фарш', 'стрипс', 'стейк', 'медальон', 'шницел', 'отбивн', 'эскалоп', 'гуляш', 'бефстроганов', 'жюльен', 'поджарк',
   // ready-to-eat wording: phrases, matched as a whole
   'су вид', 'в соусе', 'с соусом', 'в маринаде', 'с травами', 'с пряностями', 'с чесноком', 'с перцем',
+  'нектар', 'приготовл',
 ];
 
 
@@ -228,11 +229,14 @@ function stems(query) {
   // the soft sign is dropped so that "хлопья" and "хлопьев" share the stem "хлоп"
   return norm(query).replace(/ь/g, '').split(' ').filter((t) => t.length >= 3).map((t) => STEM_FIX[t] || (t.length > 4 ? t.slice(0, 4) : t));
 }
+/** Words that mean the shop sells something else: ready food, sweets, household goods. */
 function negatives(spec, query) {
   const q = norm(query);
-  const keep = spec.keep || [];
-  const base = GLOBAL_NEG.filter((w) => !q.includes(w) && !keep.includes(w));
-  return base.concat(spec.neg || []);
+  const keep = (spec.keep || []).map(norm);
+  // a word the product itself is called by ("консервированная" tuna) is not a reason to reject it
+  const base = GLOBAL_NEG.filter((w) => !q.includes(norm(w)) && !keep.includes(norm(w)));
+  // "=" at the end asks for the whole word: "жир=" does not reject "жирность"
+  return base.concat(spec.neg || []).map((w) => (w.endsWith('=') ? `${norm(w.slice(0, -1))}=` : norm(w)));
 }
 
 /** Pack size in a product title: "Молоко 3,2% 900 мл" -> { ml: 900 }. */
@@ -317,11 +321,16 @@ function toUnit(c0, spec) {
   return { price, old, pack };
 }
 
+// words that only describe the pack, not the product
+const PACK_WORDS = new Set(['пак', 'пач', 'бут', 'банк', 'упак', 'фас']);
+
 /** Candidates that really are the product we asked for, with their price per catalogue unit. */
 function filterCands(cands, spec, query) {
   const st = stems(query);
   if (!st.length) return [];
   const neg = negatives(spec, query);
+  // the shop sells it under the plain name ("Томаты", "Молоко 900мл"): nothing but the name and the pack
+  const canon = stems(spec.q[0]);
   const out = [];
   for (const c of cands) {
     if (!(c.price > 0) || c.inStock === false) continue;
@@ -329,21 +338,28 @@ function filterCands(cands, spec, query) {
     const words = name.split(' ');
     if (!st.every((s) => words.some((w) => w.startsWith(s)))) continue;
     if (!st.some((x) => words.slice(0, 3).some((w) => w.startsWith(x)))) continue; // the product must be named at the start
-    // a negative with a space is a phrase ("су вид", "в соусе"), the others are word beginnings
-    if (neg.some((n) => (n.includes(' ') ? name.includes(n) : n.endsWith('=') ? words.includes(n.slice(0, -1)) : words.some((w) => w.startsWith(n))))) continue;
+    // a negative is the beginning of a word ("заморож" -> "замороженный"), a whole word when it ends with "=",
+    // or a phrase ("хот-дог", "су вид"); "быстро-" compounds are also checked without the prefix
+    if (neg.some((n) => {
+      if (n.endsWith('=')) return words.includes(n.slice(0, -1));
+      if (n.includes(' ')) return name.includes(n);
+      return words.some((w) => w.startsWith(n) || (w.length > 7 && w.startsWith('быстро') && w.slice(6).startsWith(n)));
+    })) continue;
     const u = toUnit(c, spec);
     if (!(u.price > 0)) continue;
     const ratio = u.price / spec.base;
     if (ratio < 0.12 || ratio > 8) continue; // implausible for this product — likely a wrong match
-    out.push({ c, u });
+    const plain = words.every((w) => /^\d/.test(w) || w.length <= 2 || PACK_WORDS.has(w) || canon.some((s) => w.startsWith(s)));
+    out.push({ c, u, plain });
   }
   return out;
 }
 
 /**
  * Best live candidate for a catalogue product, or null.
- * "Milk" means the plain product a thrifty shopper buys: among everything that
- * matches, the one closest to the lower third of the price range.
+ * "Milk" means the plain product a thrifty shopper buys: the one sold under the
+ * plain name if it is not overpriced, otherwise the one closest to the lower
+ * third of the price range.
  */
 function choose(scored, spec) {
   if (!scored.length) return null;
@@ -352,7 +368,7 @@ function choose(scored, spec) {
   for (const x of scored) {
     const pk = x.u.pack;
     // closeness to the typical price matters most; a long name (a flavoured or processed product) only breaks ties
-    x.score = 100 - Math.min(60, Math.abs(Math.log(x.u.price / typical)) * 40) - Math.min(20, x.c.name.length / 4);
+    x.score = 100 - Math.min(60, Math.abs(Math.log(x.u.price / typical)) * 40) - Math.min(12, x.c.name.length / 6);
     if (spec.unit === 'уп' && spec.pack) {
       const want = spec.pack[0] * (spec.pack[1] === 'кг' || spec.pack[1] === 'л' ? 1000 : 1);
       const have = spec.pack[1] === 'шт' ? pk && pk.pcs : spec.pack[1] === 'л' ? pk && (pk.ml || pk.g) : pk && pk.g;
@@ -364,6 +380,8 @@ function choose(scored, spec) {
       x.score -= Math.min(40, Math.abs(Math.log(pk.g / spec.piece)) * 20); // prefer single pieces over bags
     }
     if (x.c.perKg > 0 || x.c.perL > 0) x.score += 5;
+    // the plain product is what a thrifty shopper buys — unless the shop prices it above the usual level
+    if (x.plain && x.u.price <= typical * 1.05) x.score += 25;
   }
   scored.sort((a, b) => b.score - a.score);
   const top = scored[0];
@@ -372,6 +390,18 @@ function choose(scored, spec) {
 
 function pick(cands, spec, query) {
   return choose(filterCands(cands, spec, query), spec);
+}
+
+/**
+ * The wordings are listed in order of preference: "Филе индейки" first, the broader "Индейка"
+ * only when the shop has no fillet — a cheaper whole bird must not become the price of a fillet.
+ */
+function pickWording(results, spec) {
+  for (const res of results) {
+    const hit = pick(res.cands, spec, res.query);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 async function req(url, { method = 'GET', headers = {}, body, accept = '*/*', timeout = TIMEOUT_MS } = {}) {
@@ -855,14 +885,12 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
       const release = await acquire(storeId);
       try { return { query, ...(await (store.search ? store.search(query) : genericSearch(store, query))) }; } finally { release(); }
     }));
-    const passing = [];
     for (const res of results) {
       tried.push(res.query);
       attempts.push(...res.attempts);
       lastCands = res.cands;
-      passing.push(...filterCands(res.cands, spec, res.query));
     }
-    found = choose(passing, spec);
+    found = pickWording(results, spec);
     if (!wantRaw) for (const a of attempts) delete a.raw;
   }
   if (diag) {
@@ -993,4 +1021,4 @@ export default async function handler(req, res) {
   });
 }
 
-export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, filterCands, choose, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, vkusvillItems, parseMcp, genericSearch };
+export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, pickWording, filterCands, choose, stems, negatives, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, vkusvillItems, parseMcp, genericSearch };
