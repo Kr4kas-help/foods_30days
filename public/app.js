@@ -49,6 +49,7 @@ let ANIMATE_STEP = false;
 let CHECKED = {};          // product id -> bought
 let ANS = {};              // raw quiz answers
 let LIKED = new Set();
+let REJECTED = new Set();
 let PLUS = false;
 let QUIZ_DONE = false;
 let SEARCH = {};           // per-step search query
@@ -121,6 +122,7 @@ function syncState() {
   const st = J(eng.state()) || {};
   ANS = st.answers || {};
   LIKED = new Set(st.liked || []);
+  REJECTED = new Set(st.rejected || []);
   PLUS = !!st.plus;
   QUIZ_DONE = !!st.quiz_done;
   return st;
@@ -396,7 +398,7 @@ async function startBuild() {
   // store site for their current prices, and build the final plan with them.
   const pre = J(eng.generate());
   const ids = pre.shopping.map((i) => i.product);
-  const prices = refreshPrices(ids);
+  const prices = refreshPrices(ids, { silent: true });
   for (let i = 0; i < STAGES.length; i++) {
     mark(i, 'now');
     await sleep(i === 0 ? 700 : 480);
@@ -475,7 +477,7 @@ function viewPlan() {
         </div>
       </div>
       ${p.over_budget ? `<div class="warn">Бюджет ${rub(p.budget)} ниже минимально возможного (${rub(p.total)}). Увеличь бюджет или сократи дни — и мы пересоберём неделю.</div>` : ''}
-      ${p.missing_meals && p.missing_meals.length ? `<div class="warn">Для приёмов «${p.missing_meals.map((m) => (MEAL[m] ? MEAL[m][0] : m)).join('», «')}» не нашлось блюд на выбранной технике. Отметь ещё технику в профиле — и мы пересоберём неделю.</div>` : ''}
+      ${p.missing_meals && p.missing_meals.length ? `<div class="warn">Для приёмов «${p.missing_meals.map((m) => (MEAL[m] ? MEAL[m][0] : m)).join('», «')}» не нашлось подходящих блюд. ${REJECTED.size ? `Часть блюд отклонена в «Знакомстве» — <button data-act="clear-rejected" style="text-decoration:underline;font-weight:800">вернуть их</button>. ` : ''}Отметь ещё технику в профиле — и мы пересоберём неделю.</div>` : ''}
       <div class="result__actions">
         <button class="btn" data-act="tab" data-tab="shop">🛒 Список покупок</button>
         <button class="btn btn--ghost" data-act="rebuild">🔄 Другой вариант</button>
@@ -506,9 +508,11 @@ function viewPlan() {
 }
 
 // ---- recipe sheet ---------------------------------------------------------
+let LAST_RECIPE = null;   // recipe sheet to return to after "Готовить по шагам"
 function openRecipe(id) {
   const r = J(eng.recipe_detail(id));
   if (!r || !r.id) return;
+  LAST_RECIPE = id;
   eng.track('recipe_open');
   const k = familyFactor() / Math.max(0.5, r.serves);
   const liked = LIKED.has(id);
@@ -676,7 +680,8 @@ function viewSwipe() {
         <button class="tab ${SWIPE_MODE === 'deck' ? 'on' : ''}" data-act="swipe-mode" data-mode="deck">Свайп</button>
         <button class="tab ${SWIPE_MODE === 'saved' ? 'on' : ''}" data-act="swipe-mode" data-mode="saved">Сохранённые${liked ? ` · ${liked}` : ''}</button>
       </div>
-    </div>`;
+    </div>
+    ${REJECTED.size ? `<button class="btn btn--ghost btn--sm" data-act="clear-rejected" style="justify-self:start">↺ Вернуть отклонённые (${REJECTED.size})</button>` : ''}`;
   if (SWIPE_MODE === 'saved') return `<section class="swipe">${head}${viewSaved()}</section>`;
   if (!DECK_LOADED) loadDeck();
   if (!DECK.length) {
@@ -686,6 +691,7 @@ function viewSwipe() {
         <h2 class="h2">Ты посмотрел все блюда</h2>
         <p class="sub">Понравившиеся — в «Сохранённых». Они получают приоритет при сборке плана.</p>
         <button class="btn btn--soft btn--sm" data-act="swipe-mode" data-mode="saved">Открыть сохранённые (${liked})</button>
+        ${REJECTED.size ? '<button class="btn btn--ghost btn--sm" data-act="clear-rejected">↺ Вернуть отклонённые и посмотреть заново</button>' : ''}
       </div></section>`;
   }
   const top = DECK[0];
@@ -769,9 +775,11 @@ function commitSwipe(dir) {
   eng.swipe(item.id, right);
   syncState();
   DECK.shift();
+  // the week follows the swipes: liked dishes move to the front, rejected ones leave
+  if (PLAN) PLAN = J(eng.generate());
   if (right) toast(`❤ ${item.name} — сохранено`);
   persist();
-  setTimeout(() => { if (TAB === 'swipe' && SWIPE_MODE === 'deck') { renderTab(); } else renderApp(); }, 230);
+  setTimeout(() => renderApp(), 230);
 }
 
 function viewSaved() {
@@ -938,7 +946,7 @@ function openPaywall() {
 async function refreshPrices(ids, opts = {}) {
   const sid = storeId();
   PRICE = { ...PRICE, state: 'loading', store: sid };
-  if (!opts.silent) renderApp();
+  if (!opts.silent && SCREEN === 'app') renderApp();
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 9000);
   try {
@@ -1055,6 +1063,7 @@ const ACTIONS = {
   'close-sheet'(el, e) {
     if (el.classList.contains('sheet-back') && e.target !== el) return;
     sheetRoot.innerHTML = '';
+    LAST_RECIPE = null;
   },
   'save-dish'(el) {
     const id = el.dataset.id;
@@ -1072,6 +1081,7 @@ const ACTIONS = {
     PLAN = J(eng.generate());
     persist();
     sheetRoot.innerHTML = '';
+    LAST_RECIPE = null;
     TAB = 'plan';
     renderApp();
     toast('Блюдо добавлено в план');
@@ -1079,7 +1089,11 @@ const ACTIONS = {
   cook(el) { openCook(el.dataset.id); },
   'cook-next'() { COOK.i = Math.min(COOK.r.steps.length - 1, COOK.i + 1); drawCook(); },
   'cook-prev'() { COOK.i = Math.max(0, COOK.i - 1); drawCook(); },
-  'cook-close'() { COOK = null; sheetRoot.innerHTML = ''; },
+  'cook-close'() {
+    COOK = null;
+    sheetRoot.innerHTML = '';
+    if (LAST_RECIPE) openRecipe(LAST_RECIPE);   // back to the recipe card
+  },
   'share-dish'(el) {
     const r = J(eng.recipe_detail(el.dataset.id));
     if (!r) return;
@@ -1096,6 +1110,15 @@ const ACTIONS = {
   'refresh-prices'() { refreshPrices(PLAN ? PLAN.shopping.map((i) => i.product) : null); },
   'swipe-mode'(el) { SWIPE_MODE = el.dataset.mode; if (SWIPE_MODE === 'deck') DECK_LOADED = false; renderTab(); },
   'swipe-btn'(el) { commitSwipe(el.dataset.dir); },
+  'clear-rejected'() {
+    eng.clear_rejected();
+    syncState();
+    DECK_LOADED = false;
+    if (PLAN) PLAN = J(eng.generate());
+    persist();
+    renderApp();
+    toast('Отклонённые блюда возвращены');
+  },
   unsave(el) {
     eng.unsave(el.dataset.id);
     syncState();
@@ -1184,7 +1207,10 @@ document.addEventListener('input', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { sheetRoot.innerHTML = ''; COOK = null; }
+  if (e.key !== 'Escape') return;
+  if (COOK) { ACTIONS['cook-close'](); return; }
+  sheetRoot.innerHTML = '';
+  LAST_RECIPE = null;
 });
 
 boot();

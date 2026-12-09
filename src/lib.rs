@@ -410,6 +410,16 @@ pub fn unsave(id: &str) -> String {
     })
 }
 
+/// Bring back every dish that was swiped left.
+#[wasm_bindgen]
+pub fn clear_rejected() -> String {
+    APP.with(|cell| {
+        let mut app = cell.borrow_mut();
+        app.rejected.clear();
+        to_json(&json!({ "rejected": 0 }))
+    })
+}
+
 /// Full recipes of everything the user swiped right on.
 #[wasm_bindgen]
 pub fn saved() -> String {
