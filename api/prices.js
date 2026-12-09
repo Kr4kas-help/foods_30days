@@ -721,6 +721,17 @@ async function vkusvillOpen() {
 // the price fields are all that is needed. The server documents mode: full | short | custom.
 const VV_FIELDS = ['name', 'price', 'unit', 'weight', 'url'];
 let vkusvillMode = 'custom';
+// the chain publishes its limit in the answer headers: 60 requests a minute
+const vkusvillRate = { remaining: Infinity, until: 0 };
+function vkusvillRateSeen(headers) {
+  const raw = headers && headers.get ? headers.get('x-ratelimit-remaining') : null;
+  if (raw === null || raw === '') return; // no header — nothing is known about the limit
+  const rem = Number(raw);
+  if (!Number.isFinite(rem)) return;
+  const reset = Number(headers.get('x-ratelimit-reset'));
+  vkusvillRate.remaining = rem;
+  vkusvillRate.until = Date.now() + (Number.isFinite(reset) && reset > 0 ? Math.min(reset, 60) * 1000 : 60000);
+}
 
 async function vkusvillCall(query, mode = vkusvillMode) {
   const sid = await vkusvillOpen();
@@ -749,12 +760,18 @@ function mcpAnswered(text) {
 /** ВкусВилл: the chain's public MCP server (no auth), JSON-RPC over streamable HTTP. */
 async function vkusvillSearch(query) {
   const url = 'https://mcp.vkusvill.ru/mcp';
+  if (vkusvillRate.remaining <= 0 && Date.now() < vkusvillRate.until) {
+    // this minute's requests are used up: the rest of the list is priced from the catalogue
+    return { cands: [], limited: true, attempts: [{ url, kind: 'mcp', mode: vkusvillMode, status: 0, note: 'rate limit: 60 requests a minute' }] };
+  }
   let mode = vkusvillMode;
   let r = await vkusvillCall(query, mode);
+  vkusvillRateSeen(r.headers);
   if (r.status === 400 || r.status === 404) {
     // the session may have expired on the server side — start a new one and try once more
     vkusvillSession = { id: '', until: 0, opening: null };
     r = await vkusvillCall(query, mode);
+    vkusvillRateSeen(r.headers);
   }
   let cands = r.status === 200 ? parseMcp(r.text) : [];
   if (mode === 'custom' && r.status === 200 && !cands.length && !mcpAnswered(r.text)) {
@@ -762,6 +779,7 @@ async function vkusvillSearch(query) {
     vkusvillMode = 'full';
     mode = 'full';
     r = await vkusvillCall(query, 'full');
+    vkusvillRateSeen(r.headers);
     cands = r.status === 200 ? parseMcp(r.text) : [];
   }
   const discounts = Array.isArray(cands.discounts) ? cands.discounts : [];
@@ -895,6 +913,7 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
   const tried = [];
   let found = null;
   let lastCands = null;
+  let limited = false;
   if (!skipLive) {
     // the wordings are asked in order of preference and the search stops at the first one the shop has an
     // answer for: "Филе индейки" first, the broader "Индейка" only when there is no fillet
@@ -905,6 +924,7 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
       try { res = await (store.search ? store.search(query) : genericSearch(store, query)); } finally { release(); }
       attempts.push(...res.attempts);
       lastCands = res.cands;
+      if (res.limited) { limited = true; break; }
       found = pick(res.cands, spec, query);
       if (found) break;
     }
@@ -922,13 +942,14 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
   }
 
   const answered = attempts.some((a) => a.status === 200);
-  const via = found ? 'live' : store.live === false ? 'no_live_source' : skipLive ? 'unreachable' : answered ? 'not_found' : 'unreachable';
+  const via = found ? 'live' : store.live === false ? 'no_live_source' : limited ? 'rate_limited' : skipLive ? 'unreachable' : answered ? 'not_found' : 'unreachable';
   const value = found
     ? { id, query: tried[0], name: found.name, price: found.price, old: found.old, pack: found.packPrice, unit: spec.unit, live: true, source: found.source, via }
     : { id, query: spec.q[0], name: '', price: 0, old: 0, pack: 0, unit: spec.unit, live: false, source: '', via };
 
   // remember chains that are down so the next request does not burn the time budget on them
-  if (!skipLive) {
+  // (a chain that limited the number of requests is not down: it is left alone until its minute is over)
+  if (!skipLive && !limited) {
     if (answered) health.set(storeId, { fail: 0, until: 0 });
     else {
       const fail = (h ? h.fail : 0) + 1;
@@ -1026,7 +1047,7 @@ export default async function handler(req, res) {
   const items = await pool(ids, (id) => lookup(storeId, id, diag, wantRaw, noCache), deadline);
   const live = items.filter((x) => x.live).length;
   // why there are no live prices: the chain has no readable source / the site did not answer / nothing matched
-  const reason = live > 0 ? '' : items.some((x) => x.via === 'not_found') ? 'not_found' : items.some((x) => x.via === 'unreachable') ? 'unreachable' : 'no_live_source';
+  const reason = live > 0 ? '' : items.some((x) => x.via === 'rate_limited') ? 'rate_limited' : items.some((x) => x.via === 'not_found') ? 'not_found' : items.some((x) => x.via === 'unreachable') ? 'unreachable' : 'no_live_source';
   for (const x of items) delete x.via;
 
   res.setHeader('Cache-Control', url.searchParams.get('fresh') === '1'
@@ -1047,4 +1068,4 @@ export default async function handler(req, res) {
   });
 }
 
-export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, filterCands, choose, stems, negatives, vkusvillReset: () => { vkusvillMode = 'custom'; vkusvillSession = { id: '', until: 0, opening: null }; }, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, vkusvillItems, parseMcp, genericSearch };
+export const __test = { SPEC, GLOBAL_NEG, STORES, parsePack, toUnit, pick, filterCands, choose, stems, negatives, vkusvillReset: () => { vkusvillMode = 'custom'; vkusvillSession = { id: '', until: 0, opening: null }; vkusvillRate.remaining = Infinity; vkusvillRate.until = 0; }, magnitSearch, auchanSearch, globusSearch, vkusvillSearch, vkusvillItems, parseMcp, genericSearch };

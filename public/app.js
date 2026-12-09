@@ -418,7 +418,7 @@ async function startBuild() {
 // ------------------------------------------------------------------- app
 function priceChip() {
   const name = storeName();
-  if (PRICE.state === 'loading') return `<button class="pricechip" data-act="refresh-prices">⏳ Обновляем цены…</button>`;
+  if (PRICE.state === 'loading') return `<button class="pricechip" data-act="refresh-prices">⏳ Обновляем цены…${PRICE.progress ? ` ${PRICE.progress.done} из ${PRICE.progress.all}` : ''}</button>`;
   if (PRICE.state === 'live') return `<button class="pricechip live" data-act="refresh-prices" title="Цены получены с официального сайта сети (${PRICE.live} из ${PRICE.total} позиций)"><span class="badge-live"></span>Цены онлайн · ${esc(name)} · ${PRICE.live}/${PRICE.total}</button>`;
   if (PRICE.state === 'model') return `<button class="pricechip model" data-act="refresh-prices" title="${esc(NO_LIVE[PRICE.reason] || NO_LIVE.unreachable)} — расчёт по каталогу">Цены: каталог · ${esc(name)} ↻</button>`;
   return `<button class="pricechip model" data-act="refresh-prices">Цены · ${esc(name)} ↻</button>`;
@@ -953,43 +953,83 @@ const NO_LIVE = {
   no_live_source: 'Онлайн-цен для этой сети пока нет',
   not_found: 'Сайт сети ответил, но цен не нашли',
   unreachable: 'Сайт сети не ответил',
+  rate_limited: 'Магазин принял не все запросы — повтори через минуту',
 };
-async function refreshPrices(ids, opts = {}) {
-  const sid = storeId();
-  PRICE = { ...PRICE, state: 'loading', store: sid };
-  if (!opts.silent && SCREEN === 'app') renderApp();
+// the proxy answers a batch of products; a long list is split so that no request outgrows the time budget
+const PRICE_BATCH = 12;
+
+async function fetchPrices(sid, ids, fresh) {
+  const qs = new URLSearchParams({ store: sid });
+  if (ids && ids.length) qs.set('ids', ids.join(','));
+  if (fresh) qs.set('fresh', '1'); // a manual refresh skips the CDN cache
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), 17000);
   try {
-    const qs = new URLSearchParams({ store: sid });
-    if (ids && ids.length) qs.set('ids', ids.join(','));
-    if (!opts.silent) qs.set('fresh', '1'); // a manual refresh skips the CDN cache
     const res = await fetch(`/api/prices?${qs}`, { signal: ctl.signal });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    // checking one product (opts.merge) keeps the prices already loaded for the others
-    const overrides = opts.merge ? { ...(PRICE.overrides || {}) } : {};
-    const names = opts.merge ? { ...(PRICE.names || {}) } : {};
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+let PRICE_RUN = 0; // a newer refresh takes over from an older one that is still waiting for its batches
+
+async function refreshPrices(ids, opts = {}) {
+  const sid = storeId();
+  const run = ++PRICE_RUN;
+  PRICE = { ...PRICE, state: 'loading', store: sid, progress: null };
+  if (!opts.silent && SCREEN === 'app') renderApp();
+  const list = ids && ids.length ? [...new Set(ids)] : null;
+  const batches = list
+    ? Array.from({ length: Math.ceil(list.length / PRICE_BATCH) }, (_, i) => list.slice(i * PRICE_BATCH, (i + 1) * PRICE_BATCH))
+    : [null];
+  // checking one product (opts.merge) keeps the prices already loaded for the others
+  const overrides = opts.merge ? { ...(PRICE.overrides || {}) } : {};
+  const names = opts.merge ? { ...(PRICE.names || {}) } : {};
+  let total = opts.merge ? Math.max(PRICE.total || 0, list ? list.length : 0) : list ? list.length : 0;
+  let reason = '';
+  let updated = '';
+  let done = 0;
+  let failed = false;
+  const show = (state) => {
+    eng.set_prices(JSON.stringify(overrides));
+    const live = Object.keys(overrides).length;
+    PRICE = {
+      ...PRICE, state, store: sid, live, overrides: { ...overrides }, names: { ...names }, updated, total,
+      reason: live ? '' : reason || 'unreachable',
+      progress: state === 'loading' && batches.length > 1 ? { done, all: list.length } : null,
+    };
+  };
+  for (const batch of batches) {
+    let data;
+    try {
+      data = await fetchPrices(sid, batch, !opts.silent);
+    } catch (e) {
+      if (run !== PRICE_RUN) return;
+      console.warn('prices:', e);
+      failed = true;
+      // a full refresh that failed at once must not leave the prices of another store in the plan;
+      // when a later batch fails, the prices already loaded are kept
+      if (!opts.merge && !done) { for (const k of Object.keys(overrides)) { delete overrides[k]; delete names[k]; } }
+      break;
+    }
+    if (run !== PRICE_RUN) return;
     for (const it of data.items || []) {
       if (it.live && it.price > 0) { overrides[it.id] = { price: it.price, old: it.old || 0 }; names[it.id] = it.name; }
       else { delete overrides[it.id]; delete names[it.id]; }
     }
-    eng.set_prices(JSON.stringify(overrides));
-    const live = Object.keys(overrides).length;
-    PRICE = {
-      state: live ? 'live' : 'model', live, store: sid, updated: data.updated, overrides, names,
-      total: opts.merge ? Math.max(PRICE.total || 0, (data.items || []).length) : (data.items || []).length,
-      reason: live ? '' : data.reason || 'unreachable',
-    };
-  } catch (e) {
-    console.warn('prices:', e);
-    // a failed full refresh must not leave the prices of another store in the plan
-    if (!opts.merge) { eng.set_prices('{}'); PRICE = { ...PRICE, overrides: {}, names: {} }; }
-    const live = Object.keys(PRICE.overrides || {}).length;
-    PRICE = { ...PRICE, state: live ? 'live' : 'model', live, reason: 'unreachable' };
-  } finally {
-    clearTimeout(timer);
+    if (!list) total = (data.items || []).length;
+    if (data.reason) reason = data.reason;
+    updated = data.updated || updated;
+    done += batch ? batch.length : total;
+    if (batches.length > 1) {
+      show('loading');
+      if (SCREEN === 'app') renderApp();
+    }
   }
+  show(Object.keys(overrides).length ? 'live' : 'model');
+  if (failed && !PRICE.live) PRICE = { ...PRICE, reason: 'unreachable' };
   MATRIX = null;
   if (PLAN && !opts.keepPlan) {
     PLAN = J(eng.generate());
