@@ -420,7 +420,7 @@ function priceChip() {
   const name = storeName();
   if (PRICE.state === 'loading') return `<button class="pricechip" data-act="refresh-prices">⏳ Обновляем цены…</button>`;
   if (PRICE.state === 'live') return `<button class="pricechip live" data-act="refresh-prices" title="Цены получены с официального сайта сети (${PRICE.live} из ${PRICE.total} позиций)"><span class="badge-live"></span>Цены онлайн · ${esc(name)} · ${PRICE.live}/${PRICE.total}</button>`;
-  if (PRICE.state === 'model') return `<button class="pricechip model" data-act="refresh-prices" title="Официальный сайт сети не ответил — расчёт по каталогу">Цены: каталог · ${esc(name)} ↻</button>`;
+  if (PRICE.state === 'model') return `<button class="pricechip model" data-act="refresh-prices" title="${esc(NO_LIVE[PRICE.reason] || NO_LIVE.unreachable)} — расчёт по каталогу">Цены: каталог · ${esc(name)} ↻</button>`;
   return `<button class="pricechip model" data-act="refresh-prices">Цены · ${esc(name)} ↻</button>`;
 }
 
@@ -943,6 +943,12 @@ function openPaywall() {
 }
 
 // ------------------------------------------------------------------ prices
+// why a store has no live prices
+const NO_LIVE = {
+  no_live_source: 'Онлайн-цен для этой сети пока нет',
+  not_found: 'Сайт сети ответил, но цен не нашли',
+  unreachable: 'Сайт сети не ответил',
+};
 async function refreshPrices(ids, opts = {}) {
   const sid = storeId();
   PRICE = { ...PRICE, state: 'loading', store: sid };
@@ -962,10 +968,10 @@ async function refreshPrices(ids, opts = {}) {
       if (it.live && it.price > 0) { overrides[it.id] = { price: it.price, old: it.old || 0 }; live++; }
     }
     eng.set_prices(JSON.stringify(overrides));
-    PRICE = { state: live ? 'live' : 'model', live, total: (data.items || []).length, store: sid, updated: data.updated };
+    PRICE = { state: live ? 'live' : 'model', live, total: (data.items || []).length, store: sid, updated: data.updated, reason: live ? '' : data.reason || 'unreachable' };
   } catch (e) {
     console.warn('prices:', e);
-    PRICE = { ...PRICE, state: 'model', live: 0 };
+    PRICE = { ...PRICE, state: 'model', live: 0, reason: 'unreachable' };
   } finally {
     clearTimeout(timer);
   }
@@ -976,7 +982,7 @@ async function refreshPrices(ids, opts = {}) {
   }
   if (SCREEN === 'app') renderApp();
   if (opts.toast !== false && !opts.silent) {
-    toast(PRICE.state === 'live' ? `Цены с сайта «${storeName()}»: ${PRICE.live} из ${PRICE.total} поз.` : `Сайт «${storeName()}» не ответил — цены по каталогу`);
+    toast(PRICE.state === 'live' ? `Цены с сайта «${storeName()}»: ${PRICE.live} из ${PRICE.total} поз.` : `${NO_LIVE[PRICE.reason] || NO_LIVE.unreachable} — цены по каталогу`);
   }
 }
 

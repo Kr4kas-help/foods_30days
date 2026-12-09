@@ -27,16 +27,17 @@ const MAGNIT_STORE = '992301'; // magnit.ru's default anonymous catalog store
 const AUCHAN_MERCHANT = 3; // Moscow, Marfino
 
 // ---------------------------------------------------------------- catalogue
+const MEAT_NEG = ['обжарен', 'тушен', 'отвар', 'варен']; // cooked meat is not the raw product
 // q: search queries (tried in order), unit: catalogue unit, base: catalogue
 // price used only as a sanity range, pack: expected pack for "уп",
 // piece: grams in one piece/bunch, can: sold per can/loaf/pack.
 const SPEC = {
-  chicken: { q: ['Филе куриное', 'Филе цыпленка'], unit: 'кг', base: 350, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес'] },
+  chicken: { q: ['Филе куриное', 'Филе цыпленка', 'Грудка цыпленка'], unit: 'кг', base: 350, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', ...MEAT_NEG] },
   salmon: { q: ['Лосось'], unit: 'г', base: 2.2, neg: ['икра', 'молок', 'стейк', 'лососев'] },
-  pork: { q: ['Свинина'], unit: 'кг', base: 320, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес'] },
-  beef: { q: ['Говядина'], unit: 'кг', base: 700, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', 'ростбиф', 'язык', 'печень', 'сердц', 'легкое', 'рубец', 'хвост', 'кость'] },
+  pork: { q: ['Свинина'], unit: 'кг', base: 320, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', ...MEAT_NEG] },
+  beef: { q: ['Говядина'], unit: 'кг', base: 700, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', 'ростбиф', 'язык', 'печень', 'сердц', 'легкое', 'рубец', 'хвост', 'кость', ...MEAT_NEG] },
   mince: { q: ['Фарш'], unit: 'кг', base: 400, neg: ['полуфабрикат', 'запечен', 'гриль', 'деликатес'] },
-  turkey: { q: ['Филе индейки', 'Индейка'], unit: 'кг', base: 450, neg: ['полуфабрикат', 'запечен', 'гриль', 'деликатес', 'бедро', 'голень', 'крыл'] },
+  turkey: { q: ['Филе индейки', 'Индейка'], unit: 'кг', base: 450, neg: ['полуфабрикат', 'запечен', 'гриль', 'деликатес', 'бедро', 'голень', 'крыл', ...MEAT_NEG] },
   whitefish: { q: ['Треска'], unit: 'кг', base: 450, neg: ['икра', 'молок', 'стейк', 'котлет', 'наггетс', 'полуфабрикат', 'тресков'] },
   eggs: { q: ['Яйца куриные'], unit: 'уп', base: 90, pack: [10, 'шт'], neg: ['перепелин', 'утин', 'гусин', 'индюш', 'страус', 'крашен', 'пасхальн', 'яичн', 'омлет', 'меланж', 'белок', 'желток'] },
   milk: { q: ['Молоко'], unit: 'л', base: 80 },
@@ -106,16 +107,23 @@ const GLOBAL_NEG = [
   'космет', 'шампун', 'мыло', 'лосьон', 'маск', 'скраб', 'гель', 'пена', 'средств', 'моющ', 'чист', 'освеж', 'аромат', 'свеча', 'бумага', 'салфетк', 'подушк', 'матрас', 'наволочк', 'игрушк', 'корм', 'семена', 'рассада', 'саженц', 'грунт', 'удобрен', 'горшок', 'кашпо',
   'спрей', 'фритюр', 'кулинар', 'маргарин', 'спред', 'сало', 'бекон', 'смалец', 'шпик',
   'фарш', 'стрипс', 'стейк', 'медальон', 'шницел', 'отбивн', 'эскалоп', 'гуляш', 'бефстроганов', 'жюльен', 'поджарк',
+  // ready-to-eat wording: phrases, matched as a whole
+  'су вид', 'в соусе', 'с соусом', 'в маринаде', 'с травами', 'с пряностями', 'с чесноком', 'с перцем',
 ];
 
+
 /** Official sites. `search` is the chain adapter; `page`/`json` feed the generic fallback. */
+// live: false — the chain's public catalog cannot be read from the serverless
+// runtime (checked 2026-12-09 from the deployment, region iad1): 403/401 from a
+// WAF or no answer at all. The adapter is kept so it can be switched on again
+// where the site is reachable; until then the plan uses catalogue prices.
 const STORES = {
   magnit: {
     name: 'Магнит', site: 'https://magnit.ru', search: magnitSearch,
     json: [], page: (q) => `https://magnit.ru/search/?query=${q}`,
   },
   pyaterochka: {
-    name: 'Пятёрочка', site: 'https://5ka.ru',
+    name: 'Пятёрочка', site: 'https://5ka.ru', live: false,
     json: [
       (q) => `https://5ka.ru/api/v2/products/?query=${q}&limit=12`,
       (q) => `https://5ka.ru/api/v2/special_offers/?query=${q}&limit=12`,
@@ -123,24 +131,24 @@ const STORES = {
     page: (q) => `https://5ka.ru/search/?q=${q}`,
   },
   chizhik: {
-    name: 'Чижик', site: 'https://chizhik.club',
+    name: 'Чижик', site: 'https://chizhik.club', live: false,
     json: [], page: (q) => `https://chizhik.club/search/?q=${q}`,
   },
   diksi: {
-    name: 'Дикси', site: 'https://dixy.ru',
+    name: 'Дикси', site: 'https://dixy.ru', live: false,
     json: [(q) => `https://dixy.ru/ajax/listing-json.php?search=${q}&limit=12`],
     page: (q) => `https://dixy.ru/search/?q=${q}`,
   },
   perekrestok: {
-    name: 'Перекрёсток', site: 'https://www.perekrestok.ru',
+    name: 'Перекрёсток', site: 'https://www.perekrestok.ru', live: false,
     json: [], page: (q) => `https://www.perekrestok.ru/search/?text=${q}`,
   },
   lenta: {
-    name: 'Лента', site: 'https://lenta.com',
+    name: 'Лента', site: 'https://lenta.com', live: false,
     json: [], page: (q) => `https://lenta.com/search/?text=${q}`,
   },
   auchan: {
-    name: 'Ашан', site: 'https://www.auchan.ru', search: auchanSearch,
+    name: 'Ашан', site: 'https://www.auchan.ru', search: auchanSearch, live: false,
     json: [], page: (q) => `https://www.auchan.ru/search/?text=${q}`,
   },
   vkusvill: {
@@ -148,23 +156,23 @@ const STORES = {
     json: [], page: (q) => `https://vkusvill.ru/search/?q=${q}`,
   },
   svetofor: {
-    name: 'Светофор', site: 'https://svetoforonline.ru',
+    name: 'Светофор', site: 'https://svetoforonline.ru', live: false,
     json: [], page: (q) => `https://svetoforonline.ru/search/?q=${q}`,
   },
   verniy: {
-    name: 'Верный', site: 'https://verno-info.ru',
+    name: 'Верный', site: 'https://verno-info.ru', live: false,
     json: [], page: (q) => `https://verno-info.ru/search/?q=${q}`,
   },
   monetka: {
-    name: 'Монетка', site: 'https://www.monetka.ru',
+    name: 'Монетка', site: 'https://www.monetka.ru', live: false,
     json: [], page: (q) => `https://www.monetka.ru/search/?q=${q}`,
   },
   okei: {
-    name: 'Окей', site: 'https://www.okeydostavka.ru',
+    name: 'Окей', site: 'https://www.okeydostavka.ru', live: false,
     json: [], page: (q) => `https://www.okeydostavka.ru/search/?text=${q}`,
   },
   globus: {
-    name: 'Глобус', site: 'https://www.globus.ru', search: globusSearch,
+    name: 'Глобус', site: 'https://www.globus.ru', search: globusSearch, live: false,
     json: [], page: (q) => `https://www.globus.ru/search?q=${q}`,
   },
 };
@@ -295,10 +303,12 @@ function filterCands(cands, spec, query) {
   const out = [];
   for (const c of cands) {
     if (!(c.price > 0) || c.inStock === false) continue;
-    const words = norm(c.name).split(' ');
+    const name = norm(c.name);
+    const words = name.split(' ');
     if (!st.every((s) => words.some((w) => w.startsWith(s)))) continue;
     if (!words.slice(0, 3).some((w) => w.startsWith(head))) continue;
-    if (neg.some((n) => (n.endsWith('=') ? words.includes(n.slice(0, -1)) : words.some((w) => w.startsWith(n))))) continue;
+    // a negative with a space is a phrase ("су вид", "в соусе"), the others are word beginnings
+    if (neg.some((n) => (n.includes(' ') ? name.includes(n) : n.endsWith('=') ? words.includes(n.slice(0, -1)) : words.some((w) => w.startsWith(n))))) continue;
     const u = toUnit(c, spec);
     if (!(u.price > 0)) continue;
     const ratio = u.price / spec.base;
@@ -596,6 +606,19 @@ function parseMcp(text) {
 }
 
 const RAW_LEN = 1600;
+function mcpBody(text) {
+  const bodies = [];
+  if (/^\s*[{[]/.test(text)) bodies.push(text);
+  for (const line of text.split('\n')) {
+    const m = /^data:\s*(.+)$/.exec(line.trim());
+    if (m) bodies.push(m[1]);
+  }
+  for (const b of bodies) {
+    try { return JSON.parse(b); } catch { /* next */ }
+  }
+  return null;
+}
+
 function mcpRaw(text) {
   const body = mcpBody(text);
   const content = body && body.result && body.result.content;
@@ -611,50 +634,46 @@ function mcpRaw(text) {
 }
 
 const MCP_HEADERS = { 'Content-Type': 'application/json', 'MCP-Protocol-Version': '2025-03-26' };
-let vkusvillSession = { id: '', until: 0 };
+let vkusvillSession = { id: '', until: 0, opening: null };
 
-function mcpBody(text) {
-  const bodies = [];
-  if (/^\s*[{[]/.test(text)) bodies.push(text);
-  for (const line of text.split('\n')) {
-    const m = /^data:\s*(.+)$/.exec(line.trim());
-    if (m) bodies.push(m[1]);
-  }
-  for (const b of bodies) {
-    try { return JSON.parse(b); } catch { /* next */ }
-  }
-  return null;
-}
-
-async function vkusvillCall(query) {
-  const url = 'https://mcp.vkusvill.ru/mcp';
-  const args = { q: query, mode: 'full', limit: 10, page: 1, vvonly: 0 };
-  const call = (id) => req(url, {
-    method: 'POST',
-    accept: 'application/json, text/event-stream',
-    headers: { ...MCP_HEADERS, ...(vkusvillSession.id ? { 'Mcp-Session-Id': vkusvillSession.id } : {}) },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vkusvill_products_search', arguments: args } }),
-  });
-  if (vkusvillSession.id && vkusvillSession.until < Date.now()) vkusvillSession = { id: '', until: 0 };
-  if (!vkusvillSession.id) {
-    const init = await req(url, {
-      method: 'POST',
-      accept: 'application/json, text/event-stream',
-      headers: MCP_HEADERS,
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'legkost', version: '1.0' } } }),
-    });
-    const sid = init.headers && init.headers.get ? init.headers.get('mcp-session-id') : '';
-    if (init.status === 200 && sid) {
-      vkusvillSession = { id: sid, until: Date.now() + 10 * 60 * 1000 };
+/** One MCP session per instance, shared by all concurrent lookups. */
+async function vkusvillOpen() {
+  if (vkusvillSession.id && vkusvillSession.until > Date.now()) return vkusvillSession.id;
+  if (!vkusvillSession.opening) {
+    const opening = (async () => {
+      const url = 'https://mcp.vkusvill.ru/mcp';
+      const init = await req(url, {
+        method: 'POST',
+        accept: 'application/json, text/event-stream',
+        headers: MCP_HEADERS,
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'legkost', version: '1.0' } } }),
+      });
+      const sid = init.headers && init.headers.get ? init.headers.get('mcp-session-id') : '';
+      if (init.status !== 200 || !sid) return '';
       await req(url, {
         method: 'POST',
         accept: 'application/json, text/event-stream',
         headers: { ...MCP_HEADERS, 'Mcp-Session-Id': sid },
         body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
       });
-    }
+      vkusvillSession.id = sid;
+      vkusvillSession.until = Date.now() + 10 * 60 * 1000;
+      return sid;
+    })();
+    vkusvillSession.opening = opening;
+    opening.catch(() => {}).finally(() => { if (vkusvillSession.opening === opening) vkusvillSession.opening = null; });
   }
-  return call();
+  return vkusvillSession.opening;
+}
+
+async function vkusvillCall(query) {
+  const sid = await vkusvillOpen();
+  return req('https://mcp.vkusvill.ru/mcp', {
+    method: 'POST',
+    accept: 'application/json, text/event-stream',
+    headers: { ...MCP_HEADERS, ...(sid ? { 'Mcp-Session-Id': sid } : {}) },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'vkusvill_products_search', arguments: { q: query, mode: 'full', limit: 10, page: 1, vvonly: 0 } } }),
+  });
 }
 
 /** ВкусВилл: the chain's public MCP server (no auth), JSON-RPC over streamable HTTP. */
@@ -663,7 +682,7 @@ async function vkusvillSearch(query) {
   let r = await vkusvillCall(query);
   if (r.status === 400 || r.status === 404) {
     // the session may have expired on the server side — start a new one and try once more
-    vkusvillSession = { id: '', until: 0 };
+    vkusvillSession = { id: '', until: 0, opening: null };
     r = await vkusvillCall(query);
   }
   let cands = r.status === 200 ? parseMcp(r.text) : [];
@@ -791,7 +810,7 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
   if (hit && Date.now() - hit.t < CACHE_TTL_MS) return hit.v;
 
   const h = health.get(storeId);
-  const skipLive = h && h.until > Date.now();
+  const skipLive = store.live === false || (h && h.until > Date.now());
   const attempts = [];
   const tried = [];
   let found = null;
@@ -812,7 +831,7 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
   if (diag) {
     diag.push({
       id,
-      query: tried.join(' | ') || '(пропущено: сайт недоступен)',
+      query: tried.join(' | ') || (store.live === false ? '(пропущено: онлайн-цен нет)' : '(пропущено: сайт недоступен)'),
       unit: spec.unit,
       attempts,
       found: found ? { name: found.name, price: found.price, old: found.old, pack: found.packPrice } : null,
@@ -820,12 +839,13 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
     });
   }
 
+  const answered = attempts.some((a) => a.status === 200);
+  const via = found ? 'live' : store.live === false ? 'no_live_source' : skipLive ? 'unreachable' : answered ? 'not_found' : 'unreachable';
   const value = found
-    ? { id, query: tried[0], name: found.name, price: found.price, old: found.old, pack: found.packPrice, unit: spec.unit, live: true, source: found.source }
-    : { id, query: spec.q[0], name: '', price: 0, old: 0, pack: 0, unit: spec.unit, live: false, source: '' };
+    ? { id, query: tried[0], name: found.name, price: found.price, old: found.old, pack: found.packPrice, unit: spec.unit, live: true, source: found.source, via }
+    : { id, query: spec.q[0], name: '', price: 0, old: 0, pack: 0, unit: spec.unit, live: false, source: '', via };
 
   // remember chains that are down so the next request does not burn the time budget on them
-  const answered = attempts.some((a) => a.status === 200);
   if (!skipLive) {
     if (answered) health.set(storeId, { fail: 0, until: 0 });
     else {
@@ -845,7 +865,7 @@ async function pool(ids, worker, deadline) {
       const idx = i++;
       if (Date.now() > deadline) {
         const spec = SPEC[ids[idx]];
-        out[idx] = { id: ids[idx], query: spec.q[0], name: '', price: 0, old: 0, pack: 0, unit: spec.unit, live: false, source: '' };
+        out[idx] = { id: ids[idx], query: spec.q[0], name: '', price: 0, old: 0, pack: 0, unit: spec.unit, live: false, source: '', via: 'unreachable' };
         continue;
       }
       out[idx] = await worker(ids[idx]);
@@ -902,6 +922,7 @@ export default async function handler(req, res) {
     return;
   }
 
+  const t0 = Date.now();
   const raw = (url.searchParams.get('ids') || '').split(',').map((s) => s.trim()).filter(Boolean);
   let ids = raw.filter((id) => Object.prototype.hasOwnProperty.call(SPEC, id));
   if (!ids.length) ids = Object.keys(SPEC);
@@ -913,6 +934,9 @@ export default async function handler(req, res) {
   const noCache = url.searchParams.get('fresh') === '1';
   const items = await pool(ids, (id) => lookup(storeId, id, diag, wantRaw, noCache), deadline);
   const live = items.filter((x) => x.live).length;
+  // why there are no live prices: the chain has no readable source / the site did not answer / nothing matched
+  const reason = live > 0 ? '' : items.some((x) => x.via === 'not_found') ? 'not_found' : items.some((x) => x.via === 'unreachable') ? 'unreachable' : 'no_live_source';
+  for (const x of items) delete x.via;
 
   res.setHeader('Cache-Control', url.searchParams.get('fresh') === '1'
     ? 'no-store'
@@ -925,6 +949,8 @@ export default async function handler(req, res) {
     source: live === 0 ? 'model' : live === items.length ? 'live' : 'mixed',
     live,
     total: items.length,
+    reason,
+    took: Date.now() - t0,
     items,
     ...(debug ? { diagnostics: diag } : {}),
   });
