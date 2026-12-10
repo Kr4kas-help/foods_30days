@@ -96,6 +96,24 @@ export function next() {
 }
 
 /**
+ * How many dishes fit the current answers with every constraint applied.
+ * The quiz shows this live, so the user sees what their choices leave.
+ * @returns {string}
+ */
+export function pool() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const ret = wasm.pool();
+        deferred1_0 = ret[0];
+        deferred1_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
  * Live estimate while the user drags the budget slider.
  * @param {number} budget
  * @returns {string}
