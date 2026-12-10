@@ -275,6 +275,23 @@ fn candidates_for(
                 .collect();
             if !list.is_empty() {
                 list.sort_by_key(|r| !liked.iter().any(|x| x == &r.id));
+                if let Some(goal) = a.kcal_goal {
+                    // With a daily calorie goal the dishes closest to the
+                    // per-meal share come first (liked dishes stay in front),
+                    // so the week is built around the target, not just capped.
+                    let share = goal / (a.meals.len().max(1) as f64);
+                    let liked_n = list
+                        .iter()
+                        .take_while(|r| liked.iter().any(|x| x == &r.id))
+                        .count();
+                    let mut rest: Vec<Recipe> = list.split_off(liked_n);
+                    rest.sort_by(|x, y| {
+                        let dx = (x.kcal as f64 - share).abs();
+                        let dy = (y.kcal as f64 - share).abs();
+                        dx.partial_cmp(&dy).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    list.extend(rest);
+                }
                 return list;
             }
         }
