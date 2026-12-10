@@ -261,6 +261,7 @@ function renderQuiz() {
       <div class="qbody ${ANIMATE_STEP ? 'anim' : ''}">
         <h1 class="h1">${esc(def.title)}</h1>
         ${sub ? `<p class="sub">${esc(sub)}</p>` : ''}
+        ${POOL_STEPS.has(def.id) ? poolLine() : ''}
         ${stepBody(def, val)}
       </div>
       <footer class="qfoot">
@@ -275,6 +276,9 @@ function renderQuiz() {
     if (input) { input.focus(); input.select(); }
   }
 }
+
+// steps that show how many dishes the current answers leave
+const POOL_STEPS = new Set(['technique', 'diet', 'prefs', 'dislikes']);
 
 function stepBody(def, val) {
   switch (def.kind) {
@@ -409,7 +413,7 @@ function bodyTechnique(def, sel) {
         <span class="opt__name">Выбрать всё</span>
         <span class="opt__hint">${all ? 'выбрана вся техника' : 'если всё есть дома'}</span>
       </button>
-    </div>${poolLine()}`;
+    </div>`;
 }
 
 function bodyChecks(def, sel) {
@@ -436,7 +440,7 @@ function bodyChecks(def, sel) {
           <span class="opt__hint ${(hints[o.id] || '').length > 18 ? 'opt__hint--xs' : ''}">${esc(hints[o.id] || '')}</span>
         </button>`;
       }).join('')}
-    </div>${poolLine()}`;
+    </div>`;
 }
 
 function searchBox(id, step, placeholder) {
@@ -474,7 +478,7 @@ function bodyDislikes(def, sel) {
       <br><button class="ghost" data-act="back">${icon('back')}Вернуться к аллергиям</button>
     </div>` : `
     <div class="empty"><b>Такого продукта в списке нет</b>Пока не можем исключить его из блюд.</div>`}
-    ${sel.length ? `<div class="picked">Исключено: ${sel.length}</div>` : ''}${poolLine()}`;
+    ${sel.length ? `<div class="picked">Исключено: ${sel.length}</div>` : ''}`;
 }
 
 function bodyPantry(def, sel) {
