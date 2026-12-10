@@ -350,27 +350,6 @@ pub fn recipe_detail(id: &str) -> String {
     }
 }
 
-/// How many dishes fit the current answers with every constraint applied.
-/// The quiz shows this live, so the user sees what their choices leave.
-#[wasm_bindgen]
-pub fn pool() -> String {
-    APP.with(|cell| {
-        let app = cell.borrow();
-        let p = engine::profile(&app.answers);
-        let mut meals: HashMap<String, usize> = HashMap::new();
-        let mut total = 0usize;
-        for r in engine::filter_recipes(&p) {
-            *meals.entry(r.category.clone()).or_insert(0) += 1;
-            total += 1;
-        }
-        to_json(&json!({
-            "total": total,
-            "all": data::recipes().len(),
-            "meals": meals,
-        }))
-    })
-}
-
 #[wasm_bindgen]
 pub fn search(query: &str) -> String {
     APP.with(|cell| {
