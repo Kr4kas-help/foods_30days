@@ -1,0 +1,76 @@
+name: engine
+
+on:
+  push:
+    branches:
+      - arena/40c443f9-foods-30days
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  wasm:
+    name: Rust engine → WASM
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo build
+        run: |
+          set +e
+          cargo build --release --target wasm32-unknown-unknown --message-format=json > build.jsonl 2> build.stderr
+          code=$?
+          set -e
+          node scripts/ci-diagnostics.mjs build.jsonl
+          if [ "$code" -ne 0 ]; then
+            echo "::error title=cargo build failed::cargo exited with code $code"
+            tail -n 40 build.stderr
+            exit "$code"
+          fi
+      - name: wasm-bindgen
+        run: |
+          set +e
+          {
+            set -x
+            V=0.2.130
+            curl -fsSL "https://github.com/rustwasm/wasm-bindgen/releases/download/${V}/wasm-bindgen-${V}-x86_64-unknown-linux-musl.tar.gz" | tar -xz -C /tmp
+            /tmp/wasm-bindgen-${V}-x86_64-unknown-linux-musl/wasm-bindgen --version
+            /tmp/wasm-bindgen-${V}-x86_64-unknown-linux-musl/wasm-bindgen \
+              --target web --no-typescript \
+              --out-dir public/engine --out-name legkost_engine \
+              target/wasm32-unknown-unknown/release/legkost_engine.wasm
+          } > wb.log 2>&1
+          code=$?
+          set -e
+          tail -n 30 wb.log
+          if [ "$code" -ne 0 ]; then
+            node -e "const s=require('fs').readFileSync('wb.log','utf8').slice(-3500);process.stdout.write('::error title=wasm-bindgen failed::'+s.replace(/%/g,'%25').replace(/\r/g,'%0D').replace(/\n/g,'%0A')+'\n')"
+            exit "$code"
+          fi
+          ls -la public/engine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: legkost-engine-wasm
+          path: public/engine/
+          if-no-files-found: error
+      # The compiled engine is kept in the repository so that the site can be
+      # deployed (and previewed) without a Rust toolchain; this step refreshes
+      # it whenever src/ changes. [skip ci] keeps it from looping.
+      - name: Commit engine artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/arena/40c443f9-foods-30days'
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain public/engine)" ]; then
+            echo "engine artifact is up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/engine
+          git commit -m "chore: пересобран движок WASM [skip ci]"
+          git push origin "HEAD:arena/40c443f9-foods-30days"
