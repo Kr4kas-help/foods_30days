@@ -48,7 +48,7 @@ test('build script checks the expected committed WASM artifacts', () => {
 
 test('initial database migration contains the application domain tables', () => {
   const migration = read('db/migrations/0001_app_schema.sql');
-  const tables = migration.match(/CREATE TABLE IF NOT EXISTS public\\.[a-z_]+/g) || [];
+  const tables = migration.match(/CREATE TABLE IF NOT EXISTS public\.[a-z_]+/g) || [];
   assert.equal(tables.length, 19, 'Expected 19 application tables');
   for (const table of [
     'public.store_chains',
@@ -73,9 +73,9 @@ test('initial database migration contains the application domain tables', () => 
   ]) {
     assert.ok(migration.includes(`CREATE TABLE IF NOT EXISTS ${table}`), `Missing ${table}`);
   }
-  assert.match(migration, /REFERENCES neon_auth\."user"\\(id\\) ON DELETE CASCADE/);
+  assert.match(migration, /REFERENCES neon_auth\."user"\(id\) ON DELETE CASCADE/);
   assert.match(migration, /'plus_monthly'.*29900/s);
   assert.match(migration, /'plus_monthly'.*7/s);
-  assert.doesNotMatch(migration, /\\bDROP\\s+(TABLE|SCHEMA)\\b/i);
-  assert.match(migration, /ON CONFLICT \\(id\\) DO NOTHING/);
+  assert.doesNotMatch(migration, /\bDROP\s+(TABLE|SCHEMA)\b/i);
+  assert.match(migration, /ON CONFLICT \(id\) DO NOTHING/);
 });
