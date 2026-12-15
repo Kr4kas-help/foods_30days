@@ -1,5 +1,13 @@
+# Rust / Node build artifacts
 target/
 node_modules/
-.vercel/
 *.log
 .DS_Store
+
+# Vercel local project metadata
+.vercel/
+
+# Local environment files and secrets
+.env
+.env.*
+!.env.example
