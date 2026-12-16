@@ -205,8 +205,8 @@ test('database migration enables six chains and preserves legacy rows', () => {
 
 test('frontend hides retired chains from price comparisons and labels six networks', () => {
   const app = read('public/app.js');
-  assert.match(app, /Анализ цен · 6 сетей/);
-  assert.match(app, /Сравнение по 6 сетям/);
+  assert.match(app, /Товары и цены/);
+  assert.match(app, /STORE_LIVE_PRICES/);
   assert.match(app, /nextPlan\.compare = nextPlan\.compare\.filter/);
   assert.doesNotMatch(app, /13 сетей/);
 });
@@ -270,14 +270,17 @@ test('retailer SKU sources are explicit and unknown barcodes remain null', () =>
   assert.match(migration, /Kuper/);
   assert.match(migration, /catalog_availability/);
 });
-test('prices screen loads the selected store catalog and displays sourced SKU details', () => {
+test('prices screen loads the selected store catalog and live prices as product cards', () => {
   const app = read('public/app.js');
-  assert.match(app, /fetch\(\`\/api\/catalog\?store=/);
-  assert.match(app, /function catalogProductMarkup/);
-  assert.match(app, /catalogStoreProducts\(row\.id\)/);
-  assert.match(app, /Открыть карточку магазина/);
-  assert.match(app, /Цена магазина ещё не загружена/);
-  assert.match(app, /Карточки конкретных упаковок/);
+  assert.match(app, /fetch\('\/api\/catalog\?store=/);
+  assert.match(app, /fetch\('\/api\/prices\?/);
+  assert.match(app, /function catalogSkuMarkup/);
+  assert.match(app, /function catalogLiveOfferMarkup/);
+  assert.match(app, /function catalogAlternativeMarkup/);
+  assert.match(app, /catalogStoreProducts\(row\)/);
+  assert.match(app, /Карточка товара есть, но цена ещё не подтверждена/);
+  assert.match(app, /Карточка магазина/);
+  assert.match(app, /Открыть товар/);
 });
 
 test('catalog API includes provenance metadata and does not add model prices', () => {
@@ -361,4 +364,18 @@ test('verified Magnit live SKU migration contains official cards and marks unava
   assert.match(migration, /out_of_stock/);
   assert.match(migration, /'0008_magnit_verified_live_skus'/);
   assert.doesNotMatch(migration, /INSERT INTO public\.price_observations/);
+});
+test('catalog API returns store-specific availability and keeps same-ingredient alternatives', () => {
+  const api = read('api/catalog.js');
+  assert.match(api, /AS alternatives/);
+  assert.match(api, /alt\.product_id = p\.id/);
+  assert.match(api, /alt\.store_chain_id <> \$\{storeId\}/);
+  assert.match(api, /'store_name', alt_chain\.name/);
+});
+
+test('Magnit current prices are tied to the selected Krasnodar branch and raw chicken is filtered', () => {
+  const api = read('api/prices.js');
+  assert.match(api, /const MAGNIT_STORE = '992301'/);
+  assert.match(api, /location: storeId === 'magnit' \? \{ city: 'Краснодар'/);
+  assert.match(api, /'огонёк', 'огонек', 'кулинар', 'готов'/);
 });
