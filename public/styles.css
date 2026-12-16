@@ -194,12 +194,29 @@ a { color: inherit; }
 .opt--tile .ico { font-size: 30px; }
 .opt--tile.on::after { top: 6px; right: 6px; }
 
-.store { justify-content: flex-start; }
-.store .dot {
-  flex: none; width: 34px; height: 34px; border-radius: 11px;
-  display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 15px;
+.store-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; margin-top: 18px; }
+.store {
+  width: 100%; min-width: 0; min-height: 68px; justify-content: flex-start;
+  display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 13px;
+  padding: 10px 42px 10px 11px; border-radius: 16px;
 }
-.store .name { font-size: 14px; }
+.store .store-logo {
+  width: 82px; height: 46px; flex: none; display: grid; place-items: center;
+  border-radius: 10px; border: 1px solid #e9ece8; background: #fff; overflow: hidden;
+}
+.store .store-logo img { display: block; width: 72px; height: 38px; object-fit: contain; }
+.store .store-logo--chizhik { background: #fff7c8; border-color: #f0df83; }
+.store .name {
+  min-width: 0; font-size: 15.5px; line-height: 1.25; font-weight: 750;
+  white-space: normal; overflow-wrap: break-word; text-wrap: pretty;
+}
+.store.on { background: var(--primary-soft); }
+.store.on::after { top: 50%; right: 12px; transform: translateY(-50%); }
+@media (max-width: 360px) {
+  .store { grid-template-columns: 74px minmax(0, 1fr); gap: 10px; padding-left: 9px; }
+  .store .store-logo { width: 74px; }
+  .store .store-logo img { width: 66px; }
+}
 
 .days { display: flex; justify-content: space-between; gap: 6px; margin-top: 20px; }
 .day {

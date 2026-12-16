@@ -122,3 +122,7 @@ Migration 0005 adds six milk variants, one per active chain, with retailer/partn
 Migration 0006 adds egg SKU cards from five active retail/partner catalogues and retains one Chizhik partner listing as inactive pending availability verification. Retailer external article IDs and pack counts are stored. Unknown GTINs and all price observations remain NULL/absent.
 
 Migration 0007 adds five sourced chicken breast listings: one each from Magnit, Pyaterochka, Perekrestok, Lenta, and Chizhik via Kuper. Product IDs, brands where disclosed, pack weights and source links are stored. No GTIN or price observation is fabricated; variable-weight and partner catalogue provenance are recorded in attributes.
+
+### Store selector brand marks
+
+The quiz store selector uses a single-column vertical list. Each full-width button has a fixed rectangular logo frame with a local SVG brand mark and the full retailer name; the selected state checkmark sits at the right and does not overlap the text. Assets are shipped from public/logos/ so they do not depend on third-party image hosts.

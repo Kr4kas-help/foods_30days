@@ -311,3 +311,17 @@ test('verified chicken SKU migration adds five sourced retailer cards with measu
   assert.match(migration, /'0007_verified_chicken_skus'/);
   assert.doesNotMatch(migration, /INSERT INTO public\.price_observations/);
 });
+test('store selector renders a one-column list with local brand mark assets and full names', () => {
+  const app = read('public/app.js');
+  const css = read('public/styles.css');
+  const selector = app.match(/function bodyStore\(def, cur\) \{[\s\S]*?\n\}/)?.[0] || '';
+  assert.match(selector, /class="store-list"/);
+  assert.match(selector, /\/logos\/\$\{o\.id\}\.svg/);
+  assert.match(selector, /esc\(o\.label\)/);
+  assert.doesNotMatch(selector, /grid grid--3/);
+  assert.match(css, /\.store-list\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/s);
+  assert.match(css, /\.store \.name\s*\{[^}]*white-space:\s*normal/s);
+  for (const id of ['magnit', 'pyaterochka', 'perekrestok', 'lenta', 'auchan', 'chizhik']) {
+    assert.ok(fs.existsSync(path.join(root, 'public', 'logos', id + '.svg')), 'Missing store logo: ' + id);
+  }
+});

@@ -551,10 +551,10 @@ function stepBody(def) {
 
 function bodyStore(def, cur) {
   return `
-    <div class="grid grid--3">
+    <div class="store-list" role="group" aria-label="Выбор торговой сети">
       ${def.options.map((o) => `
         <button class="opt store ${o.id === cur ? 'on' : ''}" data-act="pick-store" data-id="${o.id}" aria-pressed="${o.id === cur}">
-          <span class="dot" style="background:${storeColor(o.id)}">${esc(o.label[0])}</span>
+          <span class="store-logo store-logo--${o.id}"><img src="/logos/${o.id}.svg" alt="" aria-hidden="true"></span>
           <span class="name">${esc(o.label)}</span>
         </button>`).join('')}
     </div>
