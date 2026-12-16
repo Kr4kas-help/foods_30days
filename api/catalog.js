@@ -124,7 +124,19 @@ export default async function handler(req, res) {
         LIMIT 1
       ) po ON TRUE
       WHERE p.is_active = TRUE
-        AND (${search}::text = '' OR p.name ILIKE ${like} OR COALESCE(p.legacy_id, '') ILIKE ${like})
+        AND (
+          ${search}::text = ''
+          OR p.name ILIKE ${like}
+          OR COALESCE(p.legacy_id, '') ILIKE ${like}
+          OR EXISTS (
+            SELECT 1
+            FROM public.store_products search_sku
+            JOIN public.store_chains search_chain ON search_chain.id = search_sku.store_chain_id AND search_chain.is_enabled = TRUE
+            WHERE search_sku.product_id = p.id
+              AND search_sku.is_active = TRUE
+              AND (search_sku.display_name ILIKE ${like} OR COALESCE(search_sku.brand, '') ILIKE ${like})
+          )
+        )
       GROUP BY p.id, c.id, c.name, c.sort_order
       ORDER BY c.sort_order NULLS LAST, p.name
       LIMIT ${limit}

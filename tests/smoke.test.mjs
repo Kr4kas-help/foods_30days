@@ -443,3 +443,10 @@ test('Magnit onion, carrot, beet, tomato and rice SKU migration includes sourced
   assert.match(migration, /'0011_magnit_vegetables_and_rice'/);
   assert.doesNotMatch(migration, /INSERT INTO public\.price_observations[^;]*model_base_price/is);
 });
+test('catalog API search also matches retailer product names and brands', () => {
+  const api = read('api/catalog.js');
+  assert.match(api, /FROM public\.store_products search_sku/);
+  assert.match(api, /search_sku\.display_name ILIKE \$\{like\}/);
+  assert.match(api, /COALESCE\(search_sku\.brand, ''\) ILIKE \$\{like\}/);
+  assert.match(api, /JOIN public\.store_chains search_chain/);
+});
