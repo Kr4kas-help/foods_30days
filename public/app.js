@@ -1,3 +1,4 @@
+import { authClient, getAccessToken } from './auth-client.js';
 // Лёгкость — view layer. All domain logic (pricing, quiz state machine, menu
 // generation, budget, swipe deck, search) lives in the Rust/WASM engine; this
 // file only renders it and forwards user input.
@@ -61,6 +62,13 @@ let PRICE_QUERY = '';
 let OPEN_PRODUCT = null;
 let MATRIX = null;
 let COOK = null;
+let AUTH_SESSION = null;
+let AUTH_ERROR = '';
+let AUTH_MODE = 'signin';
+let ACCOUNT_DATA = null;
+let ACCOUNT_SYNC_TIMER = null;
+let ACCOUNT_SYNC_IN_FLIGHT = false;
+let ACCOUNT_SYNC_PENDING = false;
 
 // ---------------------------------------------------------------- utilities
 const J = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -133,6 +141,181 @@ function persist() {
       engine: J(eng.state()), checked: CHECKED, plan: PLAN, tab: TAB, screen: SCREEN === 'loading' ? 'app' : SCREEN,
     }));
   } catch { /* private mode */ }
+  queueAccountSync();
+}
+
+async function refreshAuthSession() {
+  if (!authClient) return null;
+  const { data, error } = await authClient.getSession();
+  if (error) throw error;
+  AUTH_SESSION = data || null;
+  if (AUTH_SESSION?.user) await loadAccountData();
+  return AUTH_SESSION;
+}
+
+function applyCloudAppState(cloudState) {
+  if (!cloudState || typeof cloudState !== 'object' || !eng) return false;
+  try {
+    if (cloudState.engine) STEP = J(eng.restore(JSON.stringify(cloudState.engine)));
+    CHECKED = cloudState.checked && typeof cloudState.checked === 'object' ? cloudState.checked : {};
+    PLAN = cloudState.plan || null;
+    TAB = ['plan', 'swipe', 'shop', 'prices', 'profile'].includes(cloudState.tab) ? cloudState.tab : 'plan';
+    SCREEN = cloudState.screen === 'app' && PLAN ? 'app' : (cloudState.screen === 'quiz' ? 'quiz' : 'hero');
+    syncState();
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify({
+        engine: J(eng.state()), checked: CHECKED, plan: PLAN, tab: TAB, screen: SCREEN,
+      }));
+    } catch { /* private mode */ }
+    return true;
+  } catch (error) {
+    console.warn('cloud state restore:', error);
+    return false;
+  }
+}
+
+async function loadAccountData() {
+  const token = await getAccessToken();
+  if (!token) return null;
+  const response = await fetch('/api/account', { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error(response.status === 401 ? 'Сессия истекла' : 'Не удалось загрузить данные аккаунта');
+  ACCOUNT_DATA = await response.json();
+  const restored = applyCloudAppState(ACCOUNT_DATA.app_state);
+  // A returning user without a cloud snapshot keeps the current local state
+  // and seeds it to the account, so the first device switch is lossless.
+  if (!restored) await syncAccountToServer();
+  return ACCOUNT_DATA;
+}
+
+function queueAccountSync() {
+  if (!AUTH_SESSION?.user || !authClient) return;
+  clearTimeout(ACCOUNT_SYNC_TIMER);
+  ACCOUNT_SYNC_TIMER = setTimeout(() => {
+    syncAccountToServer().catch((error) => console.warn('account sync:', error));
+  }, 1200);
+}
+
+async function syncAccountToServer() {
+  if (!AUTH_SESSION?.user || !authClient) return;
+  // Serialize writes. If the user changes something while a request is in
+  // flight, send one more snapshot after it completes instead of allowing an
+  // older request to overwrite a newer one.
+  if (ACCOUNT_SYNC_IN_FLIGHT) {
+    ACCOUNT_SYNC_PENDING = true;
+    return;
+  }
+
+  ACCOUNT_SYNC_IN_FLIGHT = true;
+  try {
+    do {
+      ACCOUNT_SYNC_PENDING = false;
+      const token = await getAccessToken();
+      if (!token) return;
+
+      const eaters = answer('eaters', { adults: 1, children: 0 });
+      const days = parseArr(answer('days', []));
+      const body = {
+        app_state: {
+          engine: J(eng.state()),
+          checked: CHECKED,
+          plan: PLAN,
+          tab: TAB,
+          screen: SCREEN === 'loading' ? 'app' : SCREEN,
+        },
+        profile: { display_name: AUTH_SESSION.user.name || null },
+        preferences: {
+          household_adults: Number(eaters.adults) || 1,
+          household_children: Number(eaters.children) || 0,
+          meal_types: parseArr(answer('meals', ['breakfast', 'lunch', 'dinner'])),
+          diet_tags: parseArr(answer('diet', [])),
+          allergens: parseArr(answer('allergies', [])),
+          disliked_ingredients: parseArr(answer('dislikes', [])),
+          cooking_methods: parseArr(answer('technique', [])),
+          calorie_target: answer('calories', { mode: 'none' }).mode === 'goal' ? Number(answer('calories', {}).target) || null : null,
+          weekly_budget: Number(answer('budget', 0)) || null,
+          selected_store_chain_id: storeId(),
+          plan_days: days.length || 7,
+        },
+      };
+      const response = await fetch('/api/account', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error('Не удалось сохранить параметры аккаунта');
+    } while (ACCOUNT_SYNC_PENDING);
+  } finally {
+    ACCOUNT_SYNC_IN_FLIGHT = false;
+  }
+}
+
+function openAuth(mode = 'signin') {
+  AUTH_MODE = mode;
+  AUTH_ERROR = '';
+  renderAuthSheet();
+}
+
+function renderAuthSheet() {
+  sheetRoot.innerHTML = `
+    <div class="sheet-back" data-act="auth-close">
+      <div class="sheet" role="dialog" aria-modal="true" aria-label="Аккаунт">
+        <div class="sheet__grab"><i></i></div>
+        <button class="sheet__close" data-act="auth-close" aria-label="Закрыть">✕</button>
+        <div class="paywall">
+          <h2 class="h1">${AUTH_MODE === 'signup' ? 'Создать аккаунт' : 'Войти в аккаунт'}</h2>
+          <p class="sub">Сохраняй настройки и возвращайся к своему плану с любого устройства.</p>
+          ${AUTH_MODE === 'signup' ? '<label class="field-label">Имя<input id="auth-name" class="field" autocomplete="name" maxlength="80" placeholder="Как к тебе обращаться"></label>' : ''}
+          <label class="field-label">Электронная почта<input id="auth-email" class="field" type="email" autocomplete="email" required placeholder="you@example.com"></label>
+          <label class="field-label">Пароль<input id="auth-password" class="field" type="password" autocomplete="${AUTH_MODE === 'signup' ? 'new-password' : 'current-password'}" minlength="8" required placeholder="Не менее 8 символов"></label>
+          ${AUTH_ERROR ? `<p class="small" style="color:#b42318">${esc(AUTH_ERROR)}</p>` : ''}
+          <button class="btn" data-act="auth-submit">${AUTH_MODE === 'signup' ? 'Зарегистрироваться' : 'Войти'}</button>
+          <button class="btn btn--ghost" data-act="auth-mode" data-mode="${AUTH_MODE === 'signup' ? 'signin' : 'signup'}">${AUTH_MODE === 'signup' ? 'Уже есть аккаунт? Войти' : 'Создать новый аккаунт'}</button>
+        </div>
+      </div>
+    </div>`;
+}
+
+async function submitAuth() {
+  if (!authClient) {
+    AUTH_ERROR = 'Авторизация пока не настроена для этого окружения.';
+    renderAuthSheet();
+    return;
+  }
+  const email = document.getElementById('auth-email')?.value?.trim();
+  const password = document.getElementById('auth-password')?.value || '';
+  const name = document.getElementById('auth-name')?.value?.trim() || '';
+  if (!email || password.length < 8) {
+    AUTH_ERROR = 'Укажи корректную почту и пароль не короче 8 символов.';
+    renderAuthSheet();
+    return;
+  }
+  try {
+    const result = AUTH_MODE === 'signup'
+      ? await authClient.signUp.email({ email, password, name })
+      : await authClient.signIn.email({ email, password });
+    if (result.error) throw result.error;
+    await refreshAuthSession();
+    sheetRoot.innerHTML = '';
+    renderApp();
+    toast(AUTH_MODE === 'signup' ? 'Аккаунт создан' : 'Вход выполнен');
+  } catch (error) {
+    AUTH_ERROR = error?.message || 'Не удалось выполнить вход. Проверь почту и пароль.';
+    renderAuthSheet();
+  }
+}
+
+async function signOut() {
+  if (!authClient) return;
+  try {
+    await authClient.signOut();
+    AUTH_SESSION = null;
+    ACCOUNT_DATA = null;
+    sheetRoot.innerHTML = '';
+    renderApp();
+    toast('Ты вышел из аккаунта');
+  } catch (error) {
+    toast(error?.message || 'Не удалось выйти');
+  }
 }
 
 // ------------------------------------------------------------------- boot
@@ -163,6 +346,7 @@ async function boot() {
     STEP = J(eng.step());
   }
   syncState();
+  try { await refreshAuthSession(); } catch (e) { console.warn('auth session:', e); }
   if (SCREEN === 'app' && (!QUIZ_DONE || !PLAN)) SCREEN = 'hero';
   render();
   if (SCREEN === 'app') refreshPrices(PLAN.shopping.map((i) => i.product), { silent: true });
@@ -864,6 +1048,10 @@ function viewPrices() {
 // ---- profile --------------------------------------------------------------
 function viewProfile() {
   const e = answer('eaters', { adults: 1, children: 0, servings: 1 });
+  const account = AUTH_SESSION?.user;
+  const accountCard = account
+    ? `<div class="card"><h2 class="h2">Аккаунт</h2><p class="sub mt12">${esc(account.name || account.email || 'Вход выполнен')}</p><p class="small muted">Настройки синхронизируются с Neon.</p><button class="btn btn--ghost btn--sm" data-act="signout">Выйти</button></div>`
+    : `<div class="card"><h2 class="h2">Сохрани свой прогресс</h2><p class="sub mt12">Создай аккаунт, чтобы сохранять параметры и настройки в своём аккаунте.</p><button class="btn btn--soft" data-act="auth">Войти или зарегистрироваться</button></div>`;
   const meals = parseArr(answer('meals', [])).map((m) => (MEAL[m] || [m])[0]).join(', ');
   const diet = parseArr(answer('diet', [])).map((d) => DIET_LABEL[d] || d).join(', ');
   const a = J(eng.analytics()) || {};
@@ -873,6 +1061,7 @@ function viewProfile() {
     <div class="funnel__row"><span>${label}</span><span class="funnel__bar"><i style="width:${Math.round(((v || 0) / maxf) * 100)}%"></i></span><b style="text-align:right">${v || 0}</b></div>`;
   return `
     <section class="profile">
+      ${accountCard}
       <div class="card">
         <h1 class="h2">Мои параметры</h1>
         <dl class="kv mt12">
@@ -898,7 +1087,7 @@ function viewProfile() {
           <li>ИИ-меню с отдельными пожеланиями</li>
           <li>Без рекламы и офлайн-доступ</li>
         </ul>
-        <button class="btn" data-act="paywall">${PLUS ? 'Управление подпиской' : 'Подключить за 199 ₽/мес'}</button>
+        <button class="btn" data-act="paywall">${PLUS ? 'Управление подпиской' : 'Подключить за 299 ₽/мес'}</button>
       </div>
 
       <div class="card">
@@ -930,7 +1119,7 @@ function openPaywall() {
         <button class="sheet__close" data-act="close-sheet" aria-label="Закрыть">✕</button>
         <div class="paywall">
           <h2 class="h1">Лёгкость Плюс</h2>
-          <div class="paywall__price">199 ₽ <small>в месяц · 7 дней бесплатно</small></div>
+          <div class="paywall__price">299 ₽ <small>в месяц · 7 дней бесплатно</small></div>
           <ul>
             <li>Сравнение смет по всем 13 магазинам</li>
             <li>Планирование 5 ужинов на 2 готовки</li>
@@ -1208,6 +1397,11 @@ const ACTIONS = {
     });
   },
   'edit-quiz'() { SCREEN = 'quiz'; ANIMATE_STEP = true; render(); window.scrollTo({ top: 0 }); },
+  auth() { openAuth('signin'); },
+  'auth-close'(el, e) { if (el.classList.contains('sheet-back') && e.target !== el) return; sheetRoot.innerHTML = ''; },
+  'auth-mode'(el) { openAuth(el.dataset.mode); },
+  'auth-submit'() { submitAuth(); },
+  signout() { signOut(); },
   restart() {
     localStorage.removeItem(LS_KEY);
     STEP = J(eng.reset());
