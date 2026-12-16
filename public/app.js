@@ -1036,7 +1036,7 @@ function viewProfile() {
           <li>ИИ-меню с отдельными пожеланиями</li>
           <li>Без рекламы и офлайн-доступ</li>
         </ul>
-        <button class="btn" data-act="paywall">${PLUS ? 'Управление подпиской' : 'Подключить за 199 ₽/мес'}</button>
+        <button class="btn" data-act="paywall">${PLUS ? 'Управление подпиской' : 'Подключить за 299 ₽/мес'}</button>
       </div>
 
       <div class="card">
@@ -1068,7 +1068,7 @@ function openPaywall() {
         <button class="sheet__close" data-act="close-sheet" aria-label="Закрыть">✕</button>
         <div class="paywall">
           <h2 class="h1">Лёгкость Плюс</h2>
-          <div class="paywall__price">199 ₽ <small>в месяц · 7 дней бесплатно</small></div>
+          <div class="paywall__price">299 ₽ <small>в месяц · 7 дней бесплатно</small></div>
           <ul>
             <li>Сравнение смет по всем 13 магазинам</li>
             <li>Планирование 5 ужинов на 2 готовки</li>
