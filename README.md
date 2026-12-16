@@ -112,3 +112,7 @@ GitHub Actions выполняет npm test и сборку статическо�
 GET /api/catalog — публичный read-only интерфейс каталога. Поддерживает поиск q, ограничение limit и фильтр store по шести активным сетям. В выдачу входят канонические ингредиенты, фактические SKU-варианты из store_products и последняя запись цены, если они уже импортированы.
 
 На момент начального наполнения store_products и price_observations остаются пустыми. Бренд, GTIN/штрихкод, фото, точная фасовка и цены записываются только после получения проверяемой карточки товара из источника сети. Модельные цены движка не копируются в таблицу фактических цен.
+
+### First verified store SKUs
+
+Migration 0005 adds six milk variants, one per active chain, with retailer/partner listing IDs, package volumes, brands, product URLs and available images. GTIN remains NULL where the public product page does not disclose a barcode. No price observations are inserted; stage 5 owns price collection. The Auchan item was discovered via Kuper's Auchan assortment and is explicitly tagged as partner-catalog provenance.

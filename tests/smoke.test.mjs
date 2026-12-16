@@ -247,3 +247,26 @@ test('canonical registry migration contains no semicolons inside comments or str
     if (line.includes('canonical_unit_note')) assert.doesNotMatch(line, /;/, 'Semicolon in SQL string at line ' + (index + 1));
   }
 });
+test('verified milk SKU migration adds one sourced product card for each of the six chains', () => {
+  const migration = read('db/migrations/0005_verified_milk_skus.sql');
+  const rows = migration.match(/\('58106b37-578a-43ff-9ea2-1056fcbeac06', '(magnit|pyaterochka|perekrestok|lenta|auchan|chizhik)'/g) || [];
+  assert.equal(rows.length, 6);
+  for (const id of ['magnit', 'pyaterochka', 'perekrestok', 'lenta', 'auchan', 'chizhik']) assert.ok(rows.some((row) => row.includes("'" + id + "'")));
+  assert.match(migration, /NULL, 'Агрокомплекс'/);
+  assert.match(migration, /NULL, 'Село Зеленое'/);
+  assert.match(migration, /NULL, 'Домик в деревне'/);
+  assert.match(migration, /NULL, 'ЛЕНТА'/);
+  assert.match(migration, /NULL, 'Каждый День'/);
+  assert.match(migration, /NULL, 'Простоквашино'/);
+  assert.match(migration, /'0005_verified_milk_skus'/);
+  assert.doesNotMatch(migration, /INSERT INTO public\.price_observations/);
+});
+
+test('retailer SKU sources are explicit and unknown barcodes remain null', () => {
+  const migration = read('db/migrations/0005_verified_milk_skus.sql');
+  assert.equal((migration.match(/, NULL, '[^']+',/g) || []).length >= 6, true);
+  assert.match(migration, /first_party_catalog/);
+  assert.match(migration, /partner_catalog/);
+  assert.match(migration, /Kuper/);
+  assert.match(migration, /catalog_availability/);
+});
