@@ -184,6 +184,7 @@ async function syncAccountToServer() {
       allergens: parseArr(answer('allergies', [])),
       disliked_ingredients: parseArr(answer('dislikes', [])),
       cooking_methods: parseArr(answer('technique', [])),
+      calorie_target: answer('calories', { mode: 'none' }).mode === 'goal' ? Number(answer('calories', {}).target) || null : null,
       weekly_budget: Number(answer('budget', 0)) || null,
       selected_store_chain_id: storeId(),
       plan_days: days.length || 7,
@@ -1000,7 +1001,7 @@ function viewProfile() {
   const account = AUTH_SESSION?.user;
   const accountCard = account
     ? `<div class="card"><h2 class="h2">Аккаунт</h2><p class="sub mt12">${esc(account.name || account.email || 'Вход выполнен')}</p><p class="small muted">Настройки синхронизируются с Neon.</p><button class="btn btn--ghost btn--sm" data-act="signout">Выйти</button></div>`
-    : `<div class="card"><h2 class="h2">Сохрани свой прогресс</h2><p class="sub mt12">Создай аккаунт, чтобы хранить параметры и настройки на сервере и использовать их на других устройствах.</p><button class="btn btn--soft" data-act="auth">Войти или зарегистрироваться</button></div>`;
+    : `<div class="card"><h2 class="h2">Сохрани свой прогресс</h2><p class="sub mt12">Создай аккаунт, чтобы сохранять параметры и настройки в своём аккаунте.</p><button class="btn btn--soft" data-act="auth">Войти или зарегистрироваться</button></div>`;
   const meals = parseArr(answer('meals', [])).map((m) => (MEAL[m] || [m])[0]).join(', ');
   const diet = parseArr(answer('diet', [])).map((d) => DIET_LABEL[d] || d).join(', ');
   const a = J(eng.analytics()) || {};
