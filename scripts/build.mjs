@@ -72,6 +72,8 @@ function buildBrowserAuth() {
 
 function main() {
   buildBrowserAuth();
+  sh('node --check public/app.js && node --check api/account.js');
+  log('JavaScript syntax checks passed');
   if (process.env.LEGKOST_PREBUILT === '1') {
     if (!prebuiltReady()) throw new Error('LEGKOST_PREBUILT=1 but public/engine/ has no artifact');
     log('using prebuilt engine');
