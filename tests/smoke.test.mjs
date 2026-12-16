@@ -379,3 +379,20 @@ test('Magnit current prices are tied to the selected Krasnodar branch and raw ch
   assert.match(api, /location: storeId === 'magnit' \? \{ city: 'Краснодар'/);
   assert.match(api, /'огонёк', 'огонек', 'кулинар', 'готов'/);
 });
+test('live price result includes its real package size for safe SKU matching', () => {
+  const api = read('api/prices.js');
+  const app = read('public/app.js');
+  assert.match(api, /packSize: top\.u\.pack \|\| null/);
+  assert.match(api, /pack_size: found\.packSize/);
+  assert.match(app, /function catalogLivePackLabel/);
+  assert.match(app, /Math\.abs\(actualQuantity - expected\) \/ expected > 0\.05/);
+  assert.match(app, /Фактическая фасовка/);
+});
+
+test('live offers with another brand or pack size are not assigned to a different SKU image', () => {
+  const app = read('public/app.js');
+  assert.match(app, /genericBrands/);
+  assert.match(app, /brandTokens\.some/);
+  assert.match(app, /if \(offer && !matchedSku\) pieces\.push\(catalogLiveOfferMarkup/);
+  assert.doesNotMatch(app, /if \(offer && !matchedSku\) continue/);
+});

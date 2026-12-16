@@ -351,7 +351,7 @@ function choose(scored, spec) {
   }
   scored.sort((a, b) => b.score - a.score);
   const top = scored[0];
-  return { name: top.c.name, price: top.u.price, old: top.u.old, packPrice: round2(top.c.price), source: top.c.url || '' };
+  return { name: top.c.name, price: top.u.price, old: top.u.old, packPrice: round2(top.c.price), packSize: top.u.pack || null, source: top.c.url || '' };
 }
 
 function pick(cands, spec, query) {
@@ -408,11 +408,13 @@ async function magnitSearch(query) {
         // "По карте": the shop shows the loyalty-card price only, the everyday one is not published
         if ((Array.isArray(it.badges) ? it.badges : []).some((b) => b && (String(b.id) === '3' || /по карте/i.test(String(b.text || ''))))) { cardOnly.push(it.name); continue; }
         const w = it.weighted && it.weighted.isWeighted ? it.weighted : null;
+        const pack = w && Number(w.shelfWeight) > 0 ? { g: Number(w.shelfWeight), ml: 0, pcs: 0 } : null;
         cands.push({
           name: it.name || '',
           price,
           old: kop(it.promotion && it.promotion.oldPrice) || 0,
           perKg: w ? kop(w.unitPrice) || 0 : 0,
+          ...(pack ? { pack } : {}),
           inStock: it.isMissing !== true && !(typeof it.quantity === 'number' && it.quantity <= 0),
           url,
         });
@@ -902,7 +904,7 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
       query: tried.join(' | ') || (store.live === false ? '(пропущено: онлайн-цен нет)' : '(пропущено: сайт недоступен)'),
       unit: spec.unit,
       attempts,
-      found: found ? { name: found.name, price: found.price, old: found.old, pack: found.packPrice } : null,
+      found: found ? { name: found.name, price: found.price, old: found.old, pack: found.packPrice, pack_size: found.packSize } : null,
       ...(lastCands ? { candidates: lastCands.slice(0, 12).map((c) => ({ name: c.name, price: round2(c.price), old: round2(c.old || 0), perKg: round2(c.perKg || 0), inStock: c.inStock !== false })) } : {}),
     });
   }
@@ -910,8 +912,8 @@ async function lookup(storeId, id, diag, wantRaw = false, noCache = false) {
   const answered = attempts.some((a) => a.status === 200);
   const via = found ? 'live' : store.live === false ? 'no_live_source' : limited ? 'rate_limited' : skipLive ? 'unreachable' : answered ? 'not_found' : 'unreachable';
   const value = found
-    ? { id, query: tried[0], name: found.name, price: found.price, old: found.old, pack: found.packPrice, unit: spec.unit, live: true, source: found.source, via }
-    : { id, query: spec.q[0], name: '', price: 0, old: 0, pack: 0, unit: spec.unit, live: false, source: '', via };
+    ? { id, query: tried[0], name: found.name, price: found.price, old: found.old, pack: found.packPrice, pack_size: found.packSize, unit: spec.unit, live: true, source: found.source, via }
+    : { id, query: spec.q[0], name: '', price: 0, old: 0, pack: 0, pack_size: null, unit: spec.unit, live: false, source: '', via };
 
   // remember chains that are down so the next request does not burn the time budget on them
   // (a chain that limited the number of requests is not down: it is left alone until its minute is over)

@@ -1216,14 +1216,39 @@ function catalogTokens(value) {
     .split(/\s+/).filter((token) => token.length > 1 && !ignore.has(token));
 }
 
+function catalogLivePackLabel(offer) {
+  const pack = offer && offer.pack_size;
+  if (!pack) return '';
+  if (Number(pack.ml) > 0) return nf2.format(Number(pack.ml) >= 1000 ? Number(pack.ml) / 1000 : Number(pack.ml)) + (Number(pack.ml) >= 1000 ? ' л' : ' мл');
+  if (Number(pack.g) > 0) return nf2.format(Number(pack.g) >= 1000 ? Number(pack.g) / 1000 : Number(pack.g)) + (Number(pack.g) >= 1000 ? ' кг' : ' г');
+  if (Number(pack.pcs) > 0) return nf2.format(Number(pack.pcs)) + ' шт.';
+  return '';
+}
+
 function catalogOfferMatchesSku(sku, offer) {
   if (!sku || !offer || !offer.name) return false;
   const a = new Set(catalogTokens(sku.display_name));
   const b = new Set(catalogTokens(offer.name));
   if (!a.size || !b.size) return false;
+  const genericBrands = new Set(['разные производители', 'без бренда', 'собственная марка']);
+  const brand = String(sku.brand || '').trim().toLowerCase();
+  if (brand && !genericBrands.has(brand)) {
+    const brandTokens = catalogTokens(brand);
+    if (brandTokens.some((token) => !b.has(token))) return false;
+  }
   let shared = 0;
   for (const token of a) if (b.has(token)) shared++;
-  return shared >= 2 && shared / Math.min(a.size, b.size) >= 0.6;
+  if (shared < 2 || shared / Math.min(a.size, b.size) < 0.6) return false;
+  const expected = Number(sku.package_quantity) || 0;
+  const actual = offer.pack_size || null;
+  if (expected > 0 && actual) {
+    const unit = sku.package_unit;
+    const actualQuantity = unit === 'ml' ? Number(actual.ml) : unit === 'g' ? Number(actual.g) : unit === 'pcs' ? Number(actual.pcs) : 0;
+    if (actualQuantity > 0 && Math.abs(actualQuantity - expected) / expected > 0.05) return false;
+  } else if (brand === 'разные производители') {
+    return false;
+  }
+  return true;
 }
 
 function catalogIsOutOfStock(item) {
@@ -1297,6 +1322,7 @@ function catalogSkuMarkup(row, sku, liveOffer) {
 
 function catalogLiveOfferMarkup(row, offer, sid) {
   const price = Number(offer.pack) > 0 ? Number(offer.pack) : Number(offer.price);
+  const packLabel = catalogLivePackLabel(offer);
   const unitLine = Number(offer.price) > 0 ? rub(offer.price) + ' / ' + catalogUnitLabel(offer.unit) : '';
   const link = '<a href="' + esc(catalogSearchUrl(sid, offer.name || row.name)) + '" target="_blank" rel="noopener noreferrer">Проверить товар в магазине ↗</a>';
   return '<article class="catalog-product catalog-product--live">'
@@ -1304,8 +1330,9 @@ function catalogLiveOfferMarkup(row, offer, sid) {
     + '<div class="catalog-product__body">'
     + '<div class="catalog-product__topline">' + catalogStoreLogoMarkup(sid) + '<span class="catalog-source-badge">Найдено сейчас</span></div>'
     + '<b>' + esc(offer.name || row.name) + '</b>'
+    + (packLabel ? '<span class="catalog-product__meta">Фактическая фасовка: ' + esc(packLabel) + '</span>' : '')
     + '<span class="catalog-price-line"><strong>' + (price > 0 ? rub(price) : 'Цена не получена') + '</strong>' + (unitLine ? '<span>' + esc(unitLine) + '</span>' : '') + '</span>'
-    + '<span class="catalog-product__meta">Поиск на официальном сайте · ' + catalogPriceUpdatedLabel() + '</span>'
+    + '<span class="catalog-product__meta">Предложение с официального сайта · ' + catalogPriceUpdatedLabel() + '</span>'
     + link
     + '</div></article>';
 }
@@ -1338,7 +1365,6 @@ function catalogRowMarkup(row, sid) {
 
   for (const sku of currentSkus) {
     if (sku.id === (matchedSku && matchedSku.id)) continue;
-    if (offer && !matchedSku) continue;
     pieces.push(catalogSkuMarkup(row, sku, null));
   }
 
