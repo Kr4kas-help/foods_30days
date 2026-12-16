@@ -116,3 +116,5 @@ GET /api/catalog — публичный read-only интерфейс катал�
 ### First verified store SKUs
 
 Migration 0005 adds six milk variants, one per active chain, with retailer/partner listing IDs, package volumes, brands, product URLs and available images. GTIN remains NULL where the public product page does not disclose a barcode. No price observations are inserted; stage 5 owns price collection. The Auchan item was discovered via Kuper's Auchan assortment and is explicitly tagged as partner-catalog provenance.
+
+Раздел «Цены» подгружает карточки из GET /api/catalog для выбранной сети. При раскрытии ингредиента показываются найденные варианты SKU с брендом, фасовкой, изображением и прямой ссылкой на источник. Фактическая цена показывается только при наличии записи price_observations; без неё интерфейс явно пишет, что цена не загружена.

@@ -270,3 +270,19 @@ test('retailer SKU sources are explicit and unknown barcodes remain null', () =>
   assert.match(migration, /Kuper/);
   assert.match(migration, /catalog_availability/);
 });
+test('prices screen loads the selected store catalog and displays sourced SKU details', () => {
+  const app = read('public/app.js');
+  assert.match(app, /fetch\(\`\/api\/catalog\?store=/);
+  assert.match(app, /function catalogProductMarkup/);
+  assert.match(app, /catalogStoreProducts\(row\.id\)/);
+  assert.match(app, /Открыть карточку магазина/);
+  assert.match(app, /Цена магазина ещё не загружена/);
+  assert.match(app, /Карточки конкретных упаковок/);
+});
+
+test('catalog API includes provenance metadata and does not add model prices', () => {
+  const api = read('api/catalog.js');
+  assert.match(api, /'attributes', sp\.attributes/);
+  assert.match(api, /price_observations/);
+  assert.doesNotMatch(api, /model_base_price/);
+});

@@ -62,7 +62,8 @@ export default async function handler(req, res) {
               'price_type', po.price_type,
               'availability', po.availability,
               'observed_at', po.observed_at,
-              'source_type', po.source_type
+              'source_type', po.source_type,
+              'attributes', sp.attributes
             ) ORDER BY sp.store_chain_id
           ) FILTER (WHERE sp.id IS NOT NULL),
           '[]'::json

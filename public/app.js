@@ -61,6 +61,8 @@ let DECK_LOADED = false;
 let PRICE_QUERY = '';
 let OPEN_PRODUCT = null;
 let MATRIX = null;
+let STORE_CATALOG = { store: null, status: 'idle', items: [], updatedAt: null, error: '' };
+let STORE_CATALOG_RUN = 0;
 let COOK = null;
 let AUTH_SESSION = null;
 let AUTH_ERROR = '';
@@ -750,7 +752,10 @@ function renderTab() {
   if (TAB === 'plan') host.innerHTML = viewPlan();
   else if (TAB === 'swipe') { host.innerHTML = viewSwipe(); attachSwipe(); }
   else if (TAB === 'shop') host.innerHTML = viewShop();
-  else if (TAB === 'prices') host.innerHTML = viewPrices();
+  else if (TAB === 'prices') {
+    loadStoreCatalog(storeId());
+    host.innerHTML = viewPrices();
+  }
   else host.innerHTML = viewProfile();
 }
 
@@ -1109,6 +1114,78 @@ function viewSaved() {
 }
 
 // ---- prices ---------------------------------------------------------------
+async function loadStoreCatalog(sid, force = false) {
+  if (!force && STORE_CATALOG.store === sid && ['loading', 'loaded', 'error'].includes(STORE_CATALOG.status)) return;
+  const run = ++STORE_CATALOG_RUN;
+  STORE_CATALOG = { store: sid, status: 'loading', items: [], updatedAt: null, error: '' };
+  try {
+    const response = await fetch(`/api/catalog?store=${encodeURIComponent(sid)}&limit=100`, {
+      headers: { Accept: 'application/json' },
+      cache: force ? 'no-store' : 'default',
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (run !== STORE_CATALOG_RUN) return;
+    STORE_CATALOG = {
+      store: sid,
+      status: 'loaded',
+      items: Array.isArray(data.items) ? data.items : [],
+      updatedAt: data.updated_at || null,
+      error: '',
+    };
+  } catch (error) {
+    if (run !== STORE_CATALOG_RUN) return;
+    console.warn('catalog:', error);
+    STORE_CATALOG = { store: sid, status: 'error', items: [], updatedAt: null, error: error.message || 'Ошибка загрузки' };
+  }
+  if (SCREEN === 'app' && TAB === 'prices' && storeId() === sid) renderTab();
+}
+
+function catalogStoreProducts(rowId) {
+  const product = STORE_CATALOG.items.find((item) => item.legacy_id === rowId);
+  return parseArr(product && product.store_products);
+}
+
+function catalogPackageLabel(item) {
+  const quantity = Number(item.package_quantity) || 0;
+  const unit = item.package_unit === 'ml' ? 'мл'
+    : item.package_unit === 'g' ? 'г'
+      : item.package_unit === 'pcs' ? 'шт.'
+        : item.package_unit;
+  return quantity ? `${nf2.format(quantity)} ${unit}` : 'Фасовка не указана';
+}
+
+function catalogProductMarkup(item) {
+  const hasPrice = Number(item.price) > 0;
+  const source = item.attributes && item.attributes.source_type === 'partner_catalog'
+    ? 'Каталог партнёра'
+    : 'Карточка магазина';
+  const image = item.image_url
+    ? `<img class="catalog-product__image" loading="lazy" decoding="async" src="${esc(item.image_url)}" alt="${esc(item.display_name)}">`
+    : '<span class="catalog-product__placeholder" aria-hidden="true">🛒</span>';
+  return `
+    <div class="catalog-product">
+      ${image}
+      <div class="catalog-product__body">
+        <b>${esc(item.display_name)}</b>
+        <span class="catalog-product__meta">${esc(item.brand || 'Бренд не указан')} · ${esc(catalogPackageLabel(item))}</span>
+        <span class="catalog-product__meta">${source}${item.gtin ? ` · GTIN ${esc(item.gtin)}` : ''}</span>
+        <span class="catalog-product__price">${hasPrice ? rub(item.price) : 'Цена магазина ещё не загружена'}</span>
+        <a href="${esc(item.product_url)}" target="_blank" rel="noopener noreferrer">Открыть карточку магазина ↗</a>
+      </div>
+    </div>`;
+}
+
+function catalogSummaryMarkup() {
+  const skuCount = STORE_CATALOG.items.reduce((sum, item) => sum + parseArr(item.store_products).length, 0);
+  if (STORE_CATALOG.status === 'loading') return 'Загружаем карточки товаров выбранной сети…';
+  if (STORE_CATALOG.status === 'error') return `Не удалось загрузить каталог: ${esc(STORE_CATALOG.error)}`;
+  if (STORE_CATALOG.status === 'loaded') return skuCount
+    ? `В каталоге ${skuCount} подтвержд. ${plural(skuCount, 'карточка товара', 'карточки товаров', 'карточек товаров')} · ${esc(storeName(STORE_CATALOG.store))}`
+    : `Карточки конкретных упаковок ${esc(storeName(STORE_CATALOG.store))} пока не добавлены.`;
+  return 'Каталог выбранной сети ещё не загружен.';
+}
+
 function viewPrices() {
   if (!MATRIX) MATRIX = J(eng.price_matrix()) || [];
   const sid = storeId();
@@ -1132,10 +1209,15 @@ function viewPrices() {
           </div>
           <p class="small muted mt8">Твоя корзина (${p.positions} поз.) в разных сетях. ${PRICE.state === 'live' ? 'Цены выбранной сети — с официального сайта.' : 'Цены — по каталогу сервиса.'}</p>` : ''}
       </div>
+      <div class="card catalog-status">
+        <div class="row between"><b>Каталог товаров</b><button class="btn btn--ghost btn--sm" data-act="reload-catalog" ${STORE_CATALOG.status === 'loading' ? 'disabled' : ''}>↻ Обновить</button></div>
+        <p class="small muted mt8" aria-live="polite">${catalogSummaryMarkup()}</p>
+      </div>
       <div class="searchbox" style="margin-top:0"><span>🔎</span><input id="price-search" value="${esc(PRICE_QUERY)}" placeholder="Найти продукт…" autocomplete="off"></div>
       ${rows.map((row) => {
         const mine = row.prices.find((x) => x.store_id === sid) || row.prices[0];
         const sorted = [...row.prices].sort((a, b) => a.price - b.price);
+        const storeProducts = catalogStoreProducts(row.id);
         const open = OPEN_PRODUCT === row.id;
         const lo = sorted[0].price; const hi = sorted[sorted.length - 1].price;
         return `
@@ -1156,6 +1238,10 @@ function viewPrices() {
                     <span class="bar"><i style="width:${hi > lo ? 20 + Math.round(((s.price - lo) / (hi - lo)) * 80) : 100}%;background:${s.color}"></i></span>
                     <span style="text-align:right">${rub(s.price)}</span>
                   </div>`).join('')}
+                <div class="catalog-product-list">
+                  <h3 class="catalog-product-list__title">Карточки конкретных упаковок</h3>
+                  ${storeProducts.length ? storeProducts.map(catalogProductMarkup).join('') : `<p class="small muted">Для «${esc(row.name)}» в выбранной сети пока нет подтверждённой карточки упаковки.</p>`}
+                </div>
                 <button class="btn btn--soft btn--sm mt8" data-act="price-one" data-id="${row.id}">↻ Проверить цену на сайте «${esc(storeName(sid))}»</button>
               </div>` : ''}
           </div>`;
@@ -1511,6 +1597,7 @@ const ACTIONS = {
     const again = document.getElementById('price-search');
     if (again && pos !== null) { again.focus(); again.setSelectionRange(pos, pos); }
   },
+  'reload-catalog'() { loadStoreCatalog(storeId(), true); },
   'price-one'(el) {
     const id = el.dataset.id;
     const row = (MATRIX || []).find((p) => p.id === id);
