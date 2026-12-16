@@ -10,6 +10,9 @@
     },
     "api/account.js": {
       "maxDuration": 10
+    },
+    "api/catalog.js": {
+      "maxDuration": 10
     }
   },
   "headers": [

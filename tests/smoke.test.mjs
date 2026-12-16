@@ -218,3 +218,25 @@ test('main branch source changes trigger a fresh Rust/WASM artifact commit', () 
   assert.match(workflow, /GITHUB_REF_NAME/);
   assert.match(workflow, /cargo build --release --target wasm32-unknown-unknown/);
 });
+test('canonical catalog migration seeds 58 ingredient references without inventing store SKUs', () => {
+  const migration = read('db/migrations/0004_canonical_product_registry.sql');
+  const seed = migration.match(/INSERT INTO public\.products \([\s\S]*?\nON CONFLICT \(legacy_id\)/)?.[0] || '';
+  const rows = [...seed.matchAll(/^  \('[a-z0-9]+',/gm)];
+  assert.equal(rows.length, 58);
+  assert.match(migration, /'0004_canonical_product_registry'/);
+  assert.match(migration, /'canonical_ingredient'/);
+  assert.match(migration, /'sku_verified', false/);
+  assert.match(migration, /UPDATE public\.recipe_ingredients/);
+  assert.doesNotMatch(migration, /INSERT INTO public\.store_products|INSERT INTO public\.price_observations/);
+});
+
+test('catalog API is public read-only, parameterized and limited to six enabled stores', () => {
+  const api = read('api/catalog.js');
+  assert.match(api, /req\.method !== 'GET'/);
+  assert.match(api, /const ACTIVE_STORES = new Set\(\['magnit', 'pyaterochka', 'perekrestok', 'lenta', 'auchan', 'chizhik'\]\)/);
+  assert.match(api, /json_agg/);
+  assert.match(api, /public\.store_products/);
+  assert.match(api, /public\.price_observations/);
+  assert.match(api, /LIMIT \$\{limit\}/);
+  assert.doesNotMatch(api, /req\.body|INSERT INTO|UPDATE public|DELETE FROM/);
+});
