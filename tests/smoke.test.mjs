@@ -385,7 +385,7 @@ test('live price result includes its real package size for safe SKU matching', (
   assert.match(api, /packSize: top\.u\.pack \|\| null/);
   assert.match(api, /pack_size: found\.packSize/);
   assert.match(app, /function catalogLivePackLabel/);
-  assert.match(app, /Math\.abs\(actualQuantity - expected\) \/ expected > 0\.05/);
+  assert.match(app, /Math\.abs\(actualQuantity - expected\) \/ expected > 0\.02/);
   assert.match(app, /Фактическая фасовка/);
 });
 

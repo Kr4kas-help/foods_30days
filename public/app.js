@@ -1244,7 +1244,7 @@ function catalogOfferMatchesSku(sku, offer) {
   if (expected > 0 && actual) {
     const unit = sku.package_unit;
     const actualQuantity = unit === 'ml' ? Number(actual.ml) : unit === 'g' ? Number(actual.g) : unit === 'pcs' ? Number(actual.pcs) : 0;
-    if (actualQuantity > 0 && Math.abs(actualQuantity - expected) / expected > 0.05) return false;
+    if (actualQuantity > 0 && Math.abs(actualQuantity - expected) / expected > 0.02) return false;
   } else if (brand === 'разные производители') {
     return false;
   }
