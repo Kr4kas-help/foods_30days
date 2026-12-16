@@ -240,3 +240,10 @@ test('catalog API is public read-only, parameterized and limited to six enabled 
   assert.match(api, /LIMIT \$\{limit\}/);
   assert.doesNotMatch(api, /req\.body|INSERT INTO|UPDATE public|DELETE FROM/);
 });
+test('canonical registry migration contains no semicolons inside comments or string literals', () => {
+  const migration = read('db/migrations/0004_canonical_product_registry.sql');
+  for (const [index, line] of migration.split('\n').entries()) {
+    if (line.trim().startsWith('--')) assert.doesNotMatch(line, /;/, 'Semicolon in migration comment at line ' + (index + 1));
+    if (line.includes('canonical_unit_note')) assert.doesNotMatch(line, /;/, 'Semicolon in SQL string at line ' + (index + 1));
+  }
+});

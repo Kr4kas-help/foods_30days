@@ -1,5 +1,5 @@
 -- Canonical ingredient registry imported from the existing recipe/meal engine.
--- These are generic ingredients, not branded store SKUs; no GTIN, images or prices are fabricated.
+-- These are generic ingredients, not branded store SKUs, with no GTIN, images or prices are fabricated.
 BEGIN;
 
 INSERT INTO public.product_categories (id, parent_id, name, sort_order, is_active)
