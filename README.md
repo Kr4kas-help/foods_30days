@@ -120,3 +120,5 @@ Migration 0005 adds six milk variants, one per active chain, with retailer/partn
 Раздел «Цены» подгружает карточки из GET /api/catalog для выбранной сети. При раскрытии ингредиента показываются найденные варианты SKU с брендом, фасовкой, изображением и прямой ссылкой на источник. Фактическая цена показывается только при наличии записи price_observations; без неё интерфейс явно пишет, что цена не загружена.
 
 Migration 0006 adds egg SKU cards from five active retail/partner catalogues and retains one Chizhik partner listing as inactive pending availability verification. Retailer external article IDs and pack counts are stored. Unknown GTINs and all price observations remain NULL/absent.
+
+Migration 0007 adds five sourced chicken breast listings: one each from Magnit, Pyaterochka, Perekrestok, Lenta, and Chizhik via Kuper. Product IDs, brands where disclosed, pack weights and source links are stored. No GTIN or price observation is fabricated; variable-weight and partner catalogue provenance are recorded in attributes.

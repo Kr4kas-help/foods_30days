@@ -298,3 +298,16 @@ test('verified egg SKU migration contains six retailer references with one guard
   assert.match(migration, /'0006_verified_egg_skus'/);
   assert.doesNotMatch(migration, /INSERT INTO public\.price_observations/);
 });
+test('verified chicken SKU migration adds five sourced retailer cards with measured package weights', () => {
+  const migration = read('db/migrations/0007_verified_chicken_skus.sql');
+  const rows = migration.match(/\('3e871f9d-f552-4cf2-be99-5b635dd39d4d', '(magnit|pyaterochka|perekrestok|lenta|chizhik)'/g) || [];
+  assert.equal(rows.length, 5);
+  for (const id of ['magnit', 'pyaterochka', 'perekrestok', 'lenta', 'chizhik']) assert.ok(rows.some((row) => row.includes("'" + id + "'")));
+  assert.match(migration, /'1999900058'/);
+  assert.match(migration, /'3191300'/);
+  assert.match(migration, /'4177148'/);
+  assert.match(migration, /'300952'/);
+  assert.match(migration, /'kuper:5769283'/);
+  assert.match(migration, /'0007_verified_chicken_skus'/);
+  assert.doesNotMatch(migration, /INSERT INTO public\.price_observations/);
+});
