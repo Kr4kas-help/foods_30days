@@ -151,12 +151,34 @@ async function refreshAuthSession() {
   return AUTH_SESSION;
 }
 
+function applyCloudAppState(cloudState) {
+  if (!cloudState || typeof cloudState !== 'object' || !eng) return false;
+  try {
+    if (cloudState.engine) STEP = J(eng.restore(JSON.stringify(cloudState.engine)));
+    CHECKED = cloudState.checked && typeof cloudState.checked === 'object' ? cloudState.checked : {};
+    PLAN = cloudState.plan || null;
+    TAB = ['plan', 'swipe', 'shop', 'prices', 'profile'].includes(cloudState.tab) ? cloudState.tab : 'plan';
+    SCREEN = cloudState.screen === 'app' && PLAN ? 'app' : (cloudState.screen === 'quiz' ? 'quiz' : 'hero');
+    syncState();
+    try {
+      localStorage.setItem(LS_KEY, JSON.stringify({
+        engine: J(eng.state()), checked: CHECKED, plan: PLAN, tab: TAB, screen: SCREEN,
+      }));
+    } catch { /* private mode */ }
+    return true;
+  } catch (error) {
+    console.warn('cloud state restore:', error);
+    return false;
+  }
+}
+
 async function loadAccountData() {
   const token = await getAccessToken();
   if (!token) return null;
   const response = await fetch('/api/account', { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) throw new Error(response.status === 401 ? 'Сессия истекла' : 'Не удалось загрузить данные аккаунта');
   ACCOUNT_DATA = await response.json();
+  applyCloudAppState(ACCOUNT_DATA.app_state);
   return ACCOUNT_DATA;
 }
 
@@ -175,6 +197,13 @@ async function syncAccountToServer() {
   const eaters = answer('eaters', { adults: 1, children: 0 });
   const days = parseArr(answer('days', []));
   const body = {
+    app_state: {
+      engine: J(eng.state()),
+      checked: CHECKED,
+      plan: PLAN,
+      tab: TAB,
+      screen: SCREEN === 'loading' ? 'app' : SCREEN,
+    },
     profile: { display_name: AUTH_SESSION.user.name || null },
     preferences: {
       household_adults: Number(eaters.adults) || 1,
