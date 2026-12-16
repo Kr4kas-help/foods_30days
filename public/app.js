@@ -67,6 +67,8 @@ let AUTH_ERROR = '';
 let AUTH_MODE = 'signin';
 let ACCOUNT_DATA = null;
 let ACCOUNT_SYNC_TIMER = null;
+let ACCOUNT_SYNC_IN_FLIGHT = false;
+let ACCOUNT_SYNC_PENDING = false;
 
 // ---------------------------------------------------------------- utilities
 const J = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -178,7 +180,10 @@ async function loadAccountData() {
   const response = await fetch('/api/account', { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) throw new Error(response.status === 401 ? 'Сессия истекла' : 'Не удалось загрузить данные аккаунта');
   ACCOUNT_DATA = await response.json();
-  applyCloudAppState(ACCOUNT_DATA.app_state);
+  const restored = applyCloudAppState(ACCOUNT_DATA.app_state);
+  // A returning user without a cloud snapshot keeps the current local state
+  // and seeds it to the account, so the first device switch is lossless.
+  if (!restored) await syncAccountToServer();
   return ACCOUNT_DATA;
 }
 
@@ -192,39 +197,56 @@ function queueAccountSync() {
 
 async function syncAccountToServer() {
   if (!AUTH_SESSION?.user || !authClient) return;
-  const token = await getAccessToken();
-  if (!token) return;
-  const eaters = answer('eaters', { adults: 1, children: 0 });
-  const days = parseArr(answer('days', []));
-  const body = {
-    app_state: {
-      engine: J(eng.state()),
-      checked: CHECKED,
-      plan: PLAN,
-      tab: TAB,
-      screen: SCREEN === 'loading' ? 'app' : SCREEN,
-    },
-    profile: { display_name: AUTH_SESSION.user.name || null },
-    preferences: {
-      household_adults: Number(eaters.adults) || 1,
-      household_children: Number(eaters.children) || 0,
-      meal_types: parseArr(answer('meals', ['breakfast', 'lunch', 'dinner'])),
-      diet_tags: parseArr(answer('diet', [])),
-      allergens: parseArr(answer('allergies', [])),
-      disliked_ingredients: parseArr(answer('dislikes', [])),
-      cooking_methods: parseArr(answer('technique', [])),
-      calorie_target: answer('calories', { mode: 'none' }).mode === 'goal' ? Number(answer('calories', {}).target) || null : null,
-      weekly_budget: Number(answer('budget', 0)) || null,
-      selected_store_chain_id: storeId(),
-      plan_days: days.length || 7,
-    },
-  };
-  const response = await fetch('/api/account', {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-    body: JSON.stringify(body),
-  });
-  if (!response.ok) throw new Error('Не удалось сохранить параметры аккаунта');
+  // Serialize writes. If the user changes something while a request is in
+  // flight, send one more snapshot after it completes instead of allowing an
+  // older request to overwrite a newer one.
+  if (ACCOUNT_SYNC_IN_FLIGHT) {
+    ACCOUNT_SYNC_PENDING = true;
+    return;
+  }
+
+  ACCOUNT_SYNC_IN_FLIGHT = true;
+  try {
+    do {
+      ACCOUNT_SYNC_PENDING = false;
+      const token = await getAccessToken();
+      if (!token) return;
+
+      const eaters = answer('eaters', { adults: 1, children: 0 });
+      const days = parseArr(answer('days', []));
+      const body = {
+        app_state: {
+          engine: J(eng.state()),
+          checked: CHECKED,
+          plan: PLAN,
+          tab: TAB,
+          screen: SCREEN === 'loading' ? 'app' : SCREEN,
+        },
+        profile: { display_name: AUTH_SESSION.user.name || null },
+        preferences: {
+          household_adults: Number(eaters.adults) || 1,
+          household_children: Number(eaters.children) || 0,
+          meal_types: parseArr(answer('meals', ['breakfast', 'lunch', 'dinner'])),
+          diet_tags: parseArr(answer('diet', [])),
+          allergens: parseArr(answer('allergies', [])),
+          disliked_ingredients: parseArr(answer('dislikes', [])),
+          cooking_methods: parseArr(answer('technique', [])),
+          calorie_target: answer('calories', { mode: 'none' }).mode === 'goal' ? Number(answer('calories', {}).target) || null : null,
+          weekly_budget: Number(answer('budget', 0)) || null,
+          selected_store_chain_id: storeId(),
+          plan_days: days.length || 7,
+        },
+      };
+      const response = await fetch('/api/account', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error('Не удалось сохранить параметры аккаунта');
+    } while (ACCOUNT_SYNC_PENDING);
+  } finally {
+    ACCOUNT_SYNC_IN_FLIGHT = false;
+  }
 }
 
 function openAuth(mode = 'signin') {
@@ -274,7 +296,6 @@ async function submitAuth() {
     if (result.error) throw result.error;
     await refreshAuthSession();
     sheetRoot.innerHTML = '';
-    await syncAccountToServer();
     renderApp();
     toast(AUTH_MODE === 'signup' ? 'Аккаунт создан' : 'Вход выполнен');
   } catch (error) {
