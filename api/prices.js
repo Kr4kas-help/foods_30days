@@ -32,7 +32,7 @@ const MEAT_NEG = ['обжарен', 'тушен', 'отвар', 'варен']; /
 // price used only as a sanity range, pack: expected pack for "уп",
 // piece: grams in one piece/bunch, can: sold per can/loaf/pack.
 const SPEC = {
-  chicken: { q: ['Филе куриное', 'Филе цыпленка', 'Грудка цыпленка'], unit: 'кг', base: 350, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', ...MEAT_NEG] },
+  chicken: { q: ['Филе цыпленка-бройлера', 'Филе цыпленка', 'Филе куриное', 'Грудка цыпленка'], unit: 'кг', base: 350, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', 'огонёк', 'огонек', 'кулинар', 'готов', 'маринад', 'соус', 'копчен', 'варен', ...MEAT_NEG] },
   salmon: { q: ['Лосось'], unit: 'г', base: 2.2, neg: ['икра', 'молок', 'стейк', 'лососев'] },
   pork: { q: ['Свинина'], unit: 'кг', base: 320, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', ...MEAT_NEG] },
   beef: { q: ['Говядина'], unit: 'кг', base: 700, neg: ['полуфабрикат', 'запечен', 'гриль', 'буженин', 'карпаччо', 'тартар', 'сашими', 'суши', 'ролл', 'деликатес', 'ростбиф', 'язык', 'печень', 'сердц', 'легкое', 'рубец', 'хвост', 'кость', ...MEAT_NEG] },
@@ -1023,6 +1023,7 @@ export default async function handler(req, res) {
     store: storeId,
     storeName: store.name,
     site: store.site,
+    location: storeId === 'magnit' ? { city: 'Краснодар', address: 'ул. им. Дзержинского, 42', storeCode: MAGNIT_STORE } : null,
     updated: new Date().toISOString(),
     source: live === 0 ? 'model' : live === items.length ? 'live' : 'mixed',
     live,

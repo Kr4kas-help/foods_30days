@@ -67,7 +67,43 @@ export default async function handler(req, res) {
             ) ORDER BY sp.store_chain_id
           ) FILTER (WHERE sp.id IS NOT NULL),
           '[]'::json
-        ) AS store_products
+        ) AS store_products,
+        COALESCE((
+          SELECT json_agg(
+            json_build_object(
+              'id', alt.id,
+              'store_chain_id', alt.store_chain_id,
+              'store_name', alt_chain.name,
+              'external_id', alt.external_id,
+              'gtin', alt.gtin,
+              'brand', alt.brand,
+              'display_name', alt.display_name,
+              'package_quantity', alt.package_quantity,
+              'package_unit', alt.package_unit,
+              'image_url', alt.image_url,
+              'product_url', alt.product_url,
+              'availability', alt_price.availability,
+              'price', alt_price.price_amount,
+              'old_price', alt_price.old_price_amount,
+              'price_type', alt_price.price_type,
+              'observed_at', alt_price.observed_at,
+              'source_type', alt_price.source_type,
+              'attributes', alt.attributes
+            ) ORDER BY (alt_price.availability = 'in_stock') DESC NULLS LAST, alt_chain.sort_order, alt.display_name
+          )
+          FROM public.store_products alt
+          JOIN public.store_chains alt_chain ON alt_chain.id = alt.store_chain_id AND alt_chain.is_enabled = TRUE
+          LEFT JOIN LATERAL (
+            SELECT price_amount, old_price_amount, price_type, availability, observed_at, source_type
+            FROM public.price_observations
+            WHERE store_product_id = alt.id
+            ORDER BY observed_at DESC
+            LIMIT 1
+          ) alt_price ON TRUE
+          WHERE alt.product_id = p.id
+            AND alt.is_active = TRUE
+            AND (${storeId}::text IS NULL OR alt.store_chain_id <> ${storeId})
+        ), '[]'::json) AS alternatives
       FROM public.products p
       LEFT JOIN public.product_categories c ON c.id = p.category_id
       LEFT JOIN public.store_products sp

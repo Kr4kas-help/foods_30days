@@ -126,3 +126,11 @@ Migration 0007 adds five sourced chicken breast listings: one each from Magnit, 
 ### Store selector brand marks
 
 The quiz store selector uses a single-column vertical list. Each full-width button has a fixed rectangular logo frame with a local SVG brand mark and the full retailer name; the selected state checkmark sits at the right and does not overlap the text. Assets are shipped from public/logos/ so they do not depend on third-party image hosts.
+
+### Product cards, prices and alternatives
+
+GET /api/catalog now returns the current selected network's SKU cards plus same-canonical-product alternatives from the other enabled networks. The Prices screen renders product photos, brand, package size, retailer, product link and price only when it comes from a recent price observation or the live price adapter. Live prices are matched to a store SKU by name before attaching the price; a search result that does not match is shown as a separate live offer instead of being assigned to another brand's image.
+
+If an item is unavailable or not listed in the selected network, the screen shows equivalent catalogue variants for the same canonical ingredient from other enabled networks and names the retailer. It does not silently substitute a different ingredient.
+
+The current live Magnit adapter is bound to the official test store code 992301 in Krasnodar (ul. Dzerzhinsky, 42). This temporary price location is visible in the UI. City and branch selection will replace this fixed adapter context at stage 4. Other chains without an active live adapter show an explicit no-price state; model estimates are never displayed as shelf prices.

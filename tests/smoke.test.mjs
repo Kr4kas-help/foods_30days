@@ -325,3 +325,40 @@ test('store selector renders a one-column list with local brand mark assets and 
     assert.ok(fs.existsSync(path.join(root, 'public', 'logos', id + '.svg')), 'Missing store logo: ' + id);
   }
 });
+test('catalog API returns same-product alternatives from other enabled store chains', () => {
+  const api = read('api/catalog.js');
+  assert.match(api, /AS alternatives/);
+  assert.match(api, /'store_name', alt_chain\.name/);
+  assert.match(api, /alt\.product_id = p\.id/);
+  assert.match(api, /alt\.store_chain_id <> \$\{storeId\}/);
+});
+
+test('catalog cards show only observed or live prices and use a separate analog section', () => {
+  const app = read('public/app.js');
+  assert.match(app, /fetch\('\/api\/prices\?/);
+  assert.match(app, /STORE_LIVE_PRICES/);
+  assert.match(app, /catalogOfferMatchesSku/);
+  assert.match(app, /catalogLiveOfferMarkup/);
+  assert.match(app, /catalogAlternativeMarkup/);
+  assert.match(app, /catalog-analogs/);
+  assert.match(app, /Расчётная цена меню не выдаётся за цену на полке/);
+  assert.doesNotMatch(app, /rub\(mine\.price\)/);
+});
+
+test('Magnit price lookup excludes prepared food when searching for raw chicken fillet', () => {
+  const api = read('api/prices.js');
+  assert.match(api, /Филе цыпленка-бройлера/);
+  assert.match(api, /'огонёк', 'огонек', 'кулинар', 'готов'/);
+  assert.match(api, /location: storeId === 'magnit' \? \{ city: 'Краснодар'/);
+});
+
+test('verified Magnit live SKU migration contains official cards and marks unavailable fillet separately', () => {
+  const migration = read('db/migrations/0008_magnit_verified_live_skus.sql');
+  assert.match(migration, /'1000143306'/);
+  assert.match(migration, /'1000567215'/);
+  assert.match(migration, /'1000233462'/);
+  assert.match(migration, /catalog_availability/);
+  assert.match(migration, /out_of_stock/);
+  assert.match(migration, /'0008_magnit_verified_live_skus'/);
+  assert.doesNotMatch(migration, /INSERT INTO public\.price_observations/);
+});
