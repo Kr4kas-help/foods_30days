@@ -64,7 +64,7 @@ function ensureWasmBindgen() {
 
 function buildBrowserAuth() {
   const authBaseUrl = process.env.NEON_AUTH_BASE_URL || process.env.VITE_NEON_AUTH_URL || '';
-  const config = `globalThis.LEGKOST_CONFIG = Object.freeze({ authBaseUrl: ${JSON.stringify(authBaseUrl)} });\\n`;
+  const config = `globalThis.LEGKOST_CONFIG = Object.freeze({ authBaseUrl: ${JSON.stringify(authBaseUrl)} });\n`;
   fs.writeFileSync(path.join(ROOT, 'public', 'runtime-config.js'), config);
   sh('npx esbuild src/auth-client.js --bundle --format=esm --outfile=public/auth-client.js');
   log('browser auth client ready');
