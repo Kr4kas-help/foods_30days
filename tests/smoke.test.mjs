@@ -393,6 +393,6 @@ test('live offers with another brand or pack size are not assigned to a differen
   const app = read('public/app.js');
   assert.match(app, /genericBrands/);
   assert.match(app, /brandTokens\.some/);
-  assert.match(app, /if \(offer && !matchedSku\) pieces\.push\(catalogLiveOfferMarkup/);
+  assert.match(app, /else if \(offer\) pieces\.push\(catalogLiveOfferMarkup/);
   assert.doesNotMatch(app, /if \(offer && !matchedSku\) continue/);
 });
