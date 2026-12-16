@@ -434,3 +434,12 @@ test('Magnit produce and grain catalogue migration adds official SKUs with image
   assert.match(migration, /'0010_magnit_fresh_produce_and_grains'/);
   assert.doesNotMatch(migration, /INSERT INTO public\.price_observations[^;]*model_base_price/is);
 });
+test('Magnit onion, carrot, beet, tomato and rice SKU migration includes sourced images and official prices', () => {
+  const migration = read('db/migrations/0011_magnit_vegetables_and_rice.sql');
+  for (const article of ['9072651204', '9072651201', '3412070011', '3412070012', '2400008529']) assert.ok(migration.includes("'" + article + "'"));
+  for (const title of ['Лук репчатый, 700 г', 'Морковь, 700 г', 'Свёкла, 600 г', 'Томаты, 500 г', 'Рис Краснодарский белый круглозёрный Националь, 900 г']) assert.ok(migration.includes(title));
+  assert.equal((migration.match(/images-foodtech\.magnit\.ru/g) || []).length, 5);
+  assert.match(migration, /now\(\) \+ interval '12 hours'/);
+  assert.match(migration, /'0011_magnit_vegetables_and_rice'/);
+  assert.doesNotMatch(migration, /INSERT INTO public\.price_observations[^;]*model_base_price/is);
+});
