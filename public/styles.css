@@ -560,3 +560,9 @@ a { color: inherit; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+
+/* Neon Auth account form */
+.field-label { display: grid; gap: 7px; margin: 12px 0; text-align: left; font-size: 13px; font-weight: 650; color: var(--ink); }
+.field { width: 100%; min-height: 46px; padding: 11px 13px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface, #fff); color: var(--ink); outline: none; }
+.field:focus { border-color: var(--green); box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 14%, transparent); }
