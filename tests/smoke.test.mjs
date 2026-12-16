@@ -79,3 +79,28 @@ test('initial database migration contains the application domain tables', () => 
   assert.doesNotMatch(migration, /\bDROP\s+(TABLE|SCHEMA)\b/i);
   assert.match(migration, /ON CONFLICT \(id\) DO NOTHING/);
 });
+
+
+test('account API stores normalized pantry, weekly plan, meals and shopping list rows', () => {
+  const api = read('api/account.js');
+  for (const table of [
+    'public.pantry_items',
+    'public.weekly_plans',
+    'public.planned_meals',
+    'public.shopping_lists',
+    'public.shopping_list_items',
+  ]) {
+    assert.ok(api.includes(table), `Account API is missing normalized storage for ${table}`);
+  }
+  assert.match(api, /jsonb_to_recordset/);
+  assert.match(api, /status = 'archived'/);
+  assert.match(api, /app_state_updated_at/);
+});
+
+test('frontend sync sends pantry selections, planned meals and checked shopping items', () => {
+  const app = read('public/app.js');
+  assert.match(app, /pantry_items:/);
+  assert.match(app, /weekly_plan:/);
+  assert.match(app, /day_number: Number\(item\.day\) \+ 1/);
+  assert.match(app, /is_checked: !!CHECKED\[item\.product\]/);
+});
