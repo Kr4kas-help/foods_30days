@@ -68,7 +68,7 @@ export default async function handler(req, res) {
 
   try {
     if (req.method === 'GET') {
-      const [profiles, preferences, pantry] = await Promise.all([
+      const [profiles, preferences, pantry, appState] = await Promise.all([
         sql`SELECT user_id, display_name, city, timezone, currency, created_at, updated_at
             FROM public.user_profiles WHERE user_id = ${userId} LIMIT 1`,
         sql`SELECT household_adults, household_children, meal_types, diet_tags, allergens,
@@ -79,17 +79,26 @@ export default async function handler(req, res) {
                    created_at, updated_at
             FROM public.pantry_items WHERE user_id = ${userId}
             ORDER BY expires_on NULLS LAST, created_at DESC LIMIT 300`,
+        sql`SELECT state, updated_at FROM public.user_app_state WHERE user_id = ${userId} LIMIT 1`,
       ]);
       return json(res, 200, {
         profile: profiles[0] || null,
         preferences: preferences[0] || null,
-        pantry: pantry,
+        pantry,
+        app_state: appState[0]?.state || null,
+        app_state_updated_at: appState[0]?.updated_at || null,
       });
     }
 
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const profile = body.profile && typeof body.profile === 'object' ? body.profile : {};
     const prefs = body.preferences && typeof body.preferences === 'object' ? body.preferences : {};
+
+    const appState = body.app_state && typeof body.app_state === 'object' ? body.app_state : null;
+    const appStateJson = appState ? JSON.stringify(appState) : null;
+    if (appStateJson && appStateJson.length > 1000000) {
+      return json(res, 413, { error: 'Состояние приложения слишком большое' });
+    }
 
     const displayName = cleanString(profile.display_name, 80);
     const city = cleanString(profile.city, 120);
@@ -136,6 +145,9 @@ export default async function handler(req, res) {
             selected_store_chain_id = EXCLUDED.selected_store_chain_id,
             plan_days = EXCLUDED.plan_days,
             updated_at = now()`,
+      ...(appStateJson ? [sql`INSERT INTO public.user_app_state (user_id, state, updated_at)
+          VALUES (${userId}, ${appStateJson}::jsonb, now())
+          ON CONFLICT (user_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()`] : []),
     ]);
 
     return json(res, 200, { ok: true });
