@@ -424,3 +424,13 @@ test('Magnit search excludes a known unavailable 1.1 kg chicken offer', () => {
   const api = read('api/prices.js');
   assert.match(api, /'фермерский продукт'/);
 });
+test('Magnit produce and grain catalogue migration adds official SKUs with images and short-lived prices', () => {
+  const migration = read('db/migrations/0010_magnit_fresh_produce_and_grains.sql');
+  for (const article of ['9072651210', '3152910002', '9072651501']) assert.ok(migration.includes("'" + article + "'"));
+  assert.match(migration, /Картофель, 2 кг/);
+  assert.match(migration, /Крупа гречневая первого сорта, 800 г/);
+  assert.match(migration, /Бананы, 1 кг/);
+  assert.match(migration, /now\(\) \+ interval '12 hours'/);
+  assert.match(migration, /'0010_magnit_fresh_produce_and_grains'/);
+  assert.doesNotMatch(migration, /INSERT INTO public\.price_observations[^;]*model_base_price/is);
+});
