@@ -286,3 +286,15 @@ test('catalog API includes provenance metadata and does not add model prices', (
   assert.match(api, /price_observations/);
   assert.doesNotMatch(api, /model_base_price/);
 });
+test('verified egg SKU migration contains six retailer references with one guarded inactive candidate', () => {
+  const migration = read('db/migrations/0006_verified_egg_skus.sql');
+  const rows = migration.match(/\('60e9a818-5ff9-4bc3-b6fc-5a46b2d71c0f', '(magnit|pyaterochka|perekrestok|lenta|auchan|chizhik)'/g) || [];
+  assert.equal(rows.length, 6);
+  for (const id of ['magnit', 'pyaterochka', 'perekrestok', 'lenta', 'auchan', 'chizhik']) assert.ok(rows.some((row) => row.includes("'" + id + "'")));
+  assert.match(migration, /'kuper:3a360ee'/);
+  assert.match(migration, /'kuper:e8795b9'/);
+  assert.match(migration, /'unpriced_or_unavailable'/);
+  assert.match(migration, /FALSE, now\(\)/);
+  assert.match(migration, /'0006_verified_egg_skus'/);
+  assert.doesNotMatch(migration, /INSERT INTO public\.price_observations/);
+});
