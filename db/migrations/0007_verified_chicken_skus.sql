@@ -1,5 +1,5 @@
 -- Sourced chilled chicken breast SKU cards for the canonical chicken ingredient.
--- Retailer/partner IDs and package weights are stored; GTIN and prices are omitted when not published or independently verified.
+-- Retailer/partner IDs and package weights are stored, while GTIN and prices are omitted when not published or independently verified.
 BEGIN;
 INSERT INTO public.store_products (product_id, store_chain_id, external_id, gtin, brand, display_name, package_quantity, package_unit, image_url, product_url, is_active, last_seen_at, attributes)
 VALUES
