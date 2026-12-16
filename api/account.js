@@ -270,82 +270,108 @@ export default async function handler(req, res) {
     if (weeklyPlan) {
       const menuJson = JSON.stringify(weeklyPlan.menu);
       const shoppingJson = JSON.stringify(weeklyPlan.shopping);
-      statements.push(sql`
-        WITH archived_lists AS (
-          UPDATE public.shopping_lists
-          SET status = 'archived', updated_at = now()
+
+      // Keep one current plan per account. The profile upsert above runs in
+      // this same transaction and serializes concurrent syncs for this user.
+      statements.push(sql`UPDATE public.weekly_plans
+        SET status = 'archived', updated_at = now()
+        WHERE user_id = ${userId}
+          AND status = 'active'
+          AND id <> (
+            SELECT id FROM public.weekly_plans
+            WHERE user_id = ${userId} AND status = 'active'
+            ORDER BY updated_at DESC LIMIT 1
+          )`);
+
+      statements.push(sql`UPDATE public.weekly_plans
+        SET title = ${weeklyPlan.title},
+            start_date = CURRENT_DATE,
+            days_count = ${weeklyPlan.days_count},
+            budget_amount = ${weeklyPlan.budget_amount},
+            store_chain_id = CASE WHEN EXISTS (
+              SELECT 1 FROM public.store_chains WHERE id = ${weeklyPlan.store_chain_id}
+            ) THEN ${weeklyPlan.store_chain_id} ELSE NULL END,
+            status = 'active',
+            generation_source = 'engine',
+            generated_at = now(),
+            updated_at = now()
+        WHERE id = (
+          SELECT id FROM public.weekly_plans
           WHERE user_id = ${userId} AND status = 'active'
-          RETURNING id
-        ),
-        archived_plans AS (
-          UPDATE public.weekly_plans
-          SET status = 'archived', updated_at = now()
-          WHERE user_id = ${userId} AND status IN ('draft', 'active', 'completed')
-          RETURNING id
-        ),
-        cleanup_barrier AS (
-          SELECT (SELECT count(*) FROM archived_lists) AS lists_count,
-                 (SELECT count(*) FROM archived_plans) AS plans_count
-        ),
-        new_plan AS (
-          INSERT INTO public.weekly_plans
-            (user_id, title, start_date, days_count, budget_amount, currency,
-             store_chain_id, status, generation_source, generated_at)
-          SELECT ${userId}, ${weeklyPlan.title}, CURRENT_DATE, ${weeklyPlan.days_count},
-                 ${weeklyPlan.budget_amount}, 'RUB',
-                 CASE WHEN EXISTS (
-                   SELECT 1 FROM public.store_chains WHERE id = ${weeklyPlan.store_chain_id}
-                 ) THEN ${weeklyPlan.store_chain_id} ELSE NULL END,
-                 'active', 'engine', now()
-          FROM cleanup_barrier
-          RETURNING id
-        ),
-        new_meals AS (
-          INSERT INTO public.planned_meals
-            (plan_id, day_number, meal_slot, slot_order, recipe_id, name_snapshot,
-             servings, is_batch, is_liked)
-          SELECT np.id, item.day_number, item.meal_slot, 1, recipe.id,
-                 item.name_snapshot, 1, item.is_batch, item.is_liked
-          FROM new_plan np
-          CROSS JOIN LATERAL jsonb_to_recordset(${menuJson}::jsonb) AS item(
-            day_number integer, meal_slot text, recipe_legacy_id text,
-            name_snapshot text, is_batch boolean, is_liked boolean
-          )
-          LEFT JOIN public.recipes recipe ON recipe.legacy_id = item.recipe_legacy_id
-          RETURNING id
-        ),
-        new_list AS (
-          INSERT INTO public.shopping_lists (user_id, plan_id, title, status)
-          SELECT ${userId}, np.id, 'Список покупок', 'active'
-          FROM new_plan np
-          RETURNING id
-        ),
-        new_items AS (
-          INSERT INTO public.shopping_list_items
-            (shopping_list_id, product_id, product_name_snapshot, quantity, unit,
-             estimated_unit_price, observed_unit_price, line_total_snapshot,
-             price_source, is_checked, sort_order)
-          SELECT nl.id, product.id, item.product_name_snapshot, item.quantity, item.unit,
-                 CASE WHEN item.is_live THEN NULL ELSE item.unit_price END,
-                 CASE WHEN item.is_live THEN item.unit_price ELSE NULL END,
-                 item.line_total,
-                 CASE WHEN item.unit_price IS NULL THEN 'unknown'
-                      WHEN item.is_live THEN 'live' ELSE 'model' END,
-                 item.is_checked, item.sort_order
-          FROM new_list nl
-          CROSS JOIN LATERAL jsonb_to_recordset(${shoppingJson}::jsonb) AS item(
-            product_legacy_id text, product_name_snapshot text, quantity numeric,
-            unit text, unit_price numeric, line_total numeric,
-            is_live boolean, is_checked boolean, sort_order integer
-          )
-          LEFT JOIN public.products product ON product.legacy_id = item.product_legacy_id
-          RETURNING id
+          ORDER BY updated_at DESC LIMIT 1
+        )`);
+
+      statements.push(sql`INSERT INTO public.weekly_plans
+          (user_id, title, start_date, days_count, budget_amount, currency,
+           store_chain_id, status, generation_source, generated_at)
+        SELECT ${userId}, ${weeklyPlan.title}, CURRENT_DATE, ${weeklyPlan.days_count},
+               ${weeklyPlan.budget_amount}, 'RUB',
+               CASE WHEN EXISTS (
+                 SELECT 1 FROM public.store_chains WHERE id = ${weeklyPlan.store_chain_id}
+               ) THEN ${weeklyPlan.store_chain_id} ELSE NULL END,
+               'active', 'engine', now()
+        WHERE NOT EXISTS (
+          SELECT 1 FROM public.weekly_plans WHERE user_id = ${userId} AND status = 'active'
+        )`);
+
+      statements.push(sql`DELETE FROM public.planned_meals
+        WHERE plan_id = (
+          SELECT id FROM public.weekly_plans
+          WHERE user_id = ${userId} AND status = 'active'
+          ORDER BY updated_at DESC LIMIT 1
+        )`);
+
+      statements.push(sql`INSERT INTO public.planned_meals
+          (plan_id, day_number, meal_slot, slot_order, recipe_id, name_snapshot,
+           servings, is_batch, is_liked)
+        SELECT wp.id, item.day_number, item.meal_slot, 1, recipe.id,
+               item.name_snapshot, 1, item.is_batch, item.is_liked
+        FROM public.weekly_plans wp
+        CROSS JOIN LATERAL jsonb_to_recordset(${menuJson}::jsonb) AS item(
+          day_number integer, meal_slot text, recipe_legacy_id text,
+          name_snapshot text, is_batch boolean, is_liked boolean
         )
-        SELECT (SELECT count(*) FROM new_plan)::int AS plans_saved,
-               (SELECT count(*) FROM new_meals)::int AS meals_saved,
-               (SELECT count(*) FROM new_list)::int AS lists_saved,
-               (SELECT count(*) FROM new_items)::int AS items_saved
-      `);
+        LEFT JOIN public.recipes recipe ON recipe.legacy_id = item.recipe_legacy_id
+        WHERE wp.user_id = ${userId} AND wp.status = 'active'`);
+
+      statements.push(sql`INSERT INTO public.shopping_lists (user_id, plan_id, title, status)
+        SELECT ${userId}, wp.id, 'Список покупок', 'active'
+        FROM public.weekly_plans wp
+        WHERE wp.user_id = ${userId} AND wp.status = 'active'
+        ON CONFLICT (plan_id) DO UPDATE SET
+          title = EXCLUDED.title,
+          status = 'active',
+          updated_at = now()`);
+
+      statements.push(sql`DELETE FROM public.shopping_list_items item
+        USING public.shopping_lists list, public.weekly_plans plan
+        WHERE item.shopping_list_id = list.id
+          AND list.plan_id = plan.id
+          AND plan.user_id = ${userId}
+          AND plan.status = 'active'`);
+
+      statements.push(sql`INSERT INTO public.shopping_list_items
+          (shopping_list_id, product_id, product_name_snapshot, quantity, unit,
+           estimated_unit_price, observed_unit_price, line_total_snapshot,
+           price_source, is_checked, sort_order)
+        SELECT list.id, product.id, item.product_name_snapshot, item.quantity, item.unit,
+               CASE WHEN item.is_live THEN NULL ELSE item.unit_price END,
+               CASE WHEN item.is_live THEN item.unit_price ELSE NULL END,
+               item.line_total,
+               CASE WHEN item.unit_price IS NULL THEN 'unknown'
+                    WHEN item.is_live THEN 'live' ELSE 'model' END,
+               item.is_checked, item.sort_order
+        FROM public.shopping_lists list
+        JOIN public.weekly_plans plan ON plan.id = list.plan_id
+        CROSS JOIN LATERAL jsonb_to_recordset(${shoppingJson}::jsonb) AS item(
+          product_legacy_id text, product_name_snapshot text, quantity numeric,
+          unit text, unit_price numeric, line_total numeric,
+          is_live boolean, is_checked boolean, sort_order integer
+        )
+        LEFT JOIN public.products product ON product.legacy_id = item.product_legacy_id
+        WHERE plan.user_id = ${userId}
+          AND plan.status = 'active'
+          AND list.status = 'active'`);
     }
 
     await sql.transaction(statements);
