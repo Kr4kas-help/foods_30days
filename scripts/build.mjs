@@ -62,7 +62,16 @@ function ensureWasmBindgen() {
   return bin;
 }
 
+function buildBrowserAuth() {
+  const authBaseUrl = process.env.NEON_AUTH_BASE_URL || process.env.VITE_NEON_AUTH_URL || '';
+  const config = `globalThis.LEGKOST_CONFIG = Object.freeze({ authBaseUrl: ${JSON.stringify(authBaseUrl)} });\\n`;
+  fs.writeFileSync(path.join(ROOT, 'public', 'runtime-config.js'), config);
+  sh('npx esbuild src/auth-client.js --bundle --format=esm --outfile=public/auth-client.js');
+  log('browser auth client ready');
+}
+
 function main() {
+  buildBrowserAuth();
   if (process.env.LEGKOST_PREBUILT === '1') {
     if (!prebuiltReady()) throw new Error('LEGKOST_PREBUILT=1 but public/engine/ has no artifact');
     log('using prebuilt engine');
