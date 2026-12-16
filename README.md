@@ -134,3 +134,5 @@ GET /api/catalog now returns the current selected network's SKU cards plus same-
 If an item is unavailable or not listed in the selected network, the screen shows equivalent catalogue variants for the same canonical ingredient from other enabled networks and names the retailer. It does not silently substitute a different ingredient.
 
 The current live Magnit adapter is bound to the official test store code 992301 in Krasnodar (ul. Dzerzhinsky, 42). This temporary price location is visible in the UI. City and branch selection will replace this fixed adapter context at stage 4. Other chains without an active live adapter show an explicit no-price state; model estimates are never displayed as shelf prices.
+
+Migration 0009 adds a short-lived official_import price observation for Magnit's exact 1 kg chicken-fillets SKU at the configured Krasnodar branch. The observation expires after 12 hours; the catalogue API returns valid_until and the UI warns when an imported price has expired. The Magnit live search filter excludes the separate 1.1 kg Fermer Product offer, whose product page marked it unavailable at this branch.

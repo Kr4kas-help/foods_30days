@@ -396,3 +396,31 @@ test('live offers with another brand or pack size are not assigned to a differen
   assert.match(app, /else if \(offer\) pieces\.push\(catalogLiveOfferMarkup/);
   assert.doesNotMatch(app, /if \(offer && !matchedSku\) continue/);
 });
+test('catalog API returns price observation expiry timestamps', () => {
+  const api = read('api/catalog.js');
+  assert.match(api, /'valid_until', po\.valid_until/);
+  assert.match(api, /'valid_until', alt_price\.valid_until/);
+  assert.equal((api.match(/SELECT price_amount, old_price_amount, price_type, availability, observed_at, valid_until, source_type/g) || []).length, 2);
+});
+
+test('manual official price snapshot is limited to the exact Magnit 1 kg chicken SKU', () => {
+  const migration = read('db/migrations/0009_magnit_verified_chicken_price.sql');
+  assert.match(migration, /'1000233462'/);
+  assert.match(migration, /484\.99, 579\.99/);
+  assert.match(migration, /'promo', 'in_stock', 'official_import'/);
+  assert.match(migration, /now\(\) \+ interval '12 hours'/);
+  assert.match(migration, /'0009_magnit_verified_chicken_price'/);
+  assert.doesNotMatch(migration, /DELETE FROM|DROP TABLE/i);
+});
+
+test('catalog cards show the snapshot observation timestamp and stale-price warning', () => {
+  const app = read('public/app.js');
+  assert.match(app, /catalogPriceUpdatedLabel\(sku\.observed_at\)/);
+  assert.match(app, /Цена устарела — проверь перед покупкой/);
+  assert.match(app, /Другой вариант в этой сети/);
+});
+
+test('Magnit search excludes a known unavailable 1.1 kg chicken offer', () => {
+  const api = read('api/prices.js');
+  assert.match(api, /'фермерский продукт'/);
+});

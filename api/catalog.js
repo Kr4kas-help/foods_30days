@@ -62,6 +62,7 @@ export default async function handler(req, res) {
               'price_type', po.price_type,
               'availability', po.availability,
               'observed_at', po.observed_at,
+              'valid_until', po.valid_until,
               'source_type', po.source_type,
               'attributes', sp.attributes
             ) ORDER BY sp.store_chain_id
@@ -87,6 +88,7 @@ export default async function handler(req, res) {
               'old_price', alt_price.old_price_amount,
               'price_type', alt_price.price_type,
               'observed_at', alt_price.observed_at,
+              'valid_until', alt_price.valid_until,
               'source_type', alt_price.source_type,
               'attributes', alt.attributes
             ) ORDER BY (alt_price.availability = 'in_stock') DESC NULLS LAST, alt_chain.sort_order, alt.display_name
@@ -94,7 +96,7 @@ export default async function handler(req, res) {
           FROM public.store_products alt
           JOIN public.store_chains alt_chain ON alt_chain.id = alt.store_chain_id AND alt_chain.is_enabled = TRUE
           LEFT JOIN LATERAL (
-            SELECT price_amount, old_price_amount, price_type, availability, observed_at, source_type
+            SELECT price_amount, old_price_amount, price_type, availability, observed_at, valid_until, source_type
             FROM public.price_observations
             WHERE store_product_id = alt.id
             ORDER BY observed_at DESC
@@ -115,7 +117,7 @@ export default async function handler(req, res) {
            AND (${storeId}::text IS NULL OR id = ${storeId})
        )
       LEFT JOIN LATERAL (
-        SELECT price_amount, old_price_amount, price_type, availability, observed_at, source_type
+        SELECT price_amount, old_price_amount, price_type, availability, observed_at, valid_until, source_type
         FROM public.price_observations
         WHERE store_product_id = sp.id
         ORDER BY observed_at DESC

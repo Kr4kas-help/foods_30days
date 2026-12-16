@@ -1265,9 +1265,9 @@ function catalogStoreLogoMarkup(id) {
   return '<span class="catalog-store-pill"><img src="/logos/' + esc(id) + '.svg" alt="" aria-hidden="true">' + esc(storeName(id)) + '</span>';
 }
 
-function catalogPriceUpdatedLabel() {
-  if (!STORE_LIVE_PRICES.updatedAt) return '';
-  const date = new Date(STORE_LIVE_PRICES.updatedAt);
+function catalogPriceUpdatedLabel(value = STORE_LIVE_PRICES.updatedAt) {
+  if (!value) return '';
+  const date = new Date(value);
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
@@ -1298,7 +1298,7 @@ function catalogSkuMarkup(row, sku, liveOffer) {
     : '';
   const available = !catalogIsOutOfStock(sku);
   const sourceLine = observedPrice
-    ? 'Цена из сохранённого наблюдения магазина'
+    ? (sku.source_type === 'official_import' ? 'Последняя цена с официальной карточки магазина' : 'Цена из сохранённого наблюдения магазина')
     : livePackPrice
       ? 'Цена с официального онлайн-каталога'
       : 'Актуальная цена для этой упаковки не получена';
@@ -1315,7 +1315,8 @@ function catalogSkuMarkup(row, sku, liveOffer) {
     + '<span class="catalog-product__meta">' + esc(sku.brand || 'Бренд не указан') + ' · ' + esc(catalogPackageLabel(sku)) + '</span>'
     + availability
     + '<div class="catalog-price-line">' + (actualPrice ? '<strong>' + rub(actualPrice) + '</strong>' : '<strong class="catalog-price-missing">Цена уточняется</strong>') + (unitLine ? '<span>' + esc(unitLine) + '</span>' : '') + '</div>'
-    + '<span class="catalog-product__meta">' + sourceLine + (matchedOffer ? ' · ' + catalogPriceUpdatedLabel() : observedPrice && sku.observed_at ? ' · ' + esc(catalogPriceUpdatedLabel()) : '') + '</span>'
+    + '<span class="catalog-product__meta">' + sourceLine + (matchedOffer ? ' · ' + catalogPriceUpdatedLabel() : observedPrice && sku.observed_at ? ' · проверено ' + esc(catalogPriceUpdatedLabel(sku.observed_at)) : '') + '</span>'
+    + (observedPrice && sku.valid_until && new Date(sku.valid_until).getTime() < Date.now() ? '<span class="catalog-availability is-out">Цена устарела — проверь перед покупкой</span>' : '')
     + link
     + '</div></article>';
 }
@@ -1328,7 +1329,7 @@ function catalogLiveOfferMarkup(row, offer, sid) {
   return '<article class="catalog-product catalog-product--live">'
     + catalogImageMarkup(row.image_url, row.emoji, offer.name || row.name)
     + '<div class="catalog-product__body">'
-    + '<div class="catalog-product__topline">' + catalogStoreLogoMarkup(sid) + '<span class="catalog-source-badge">Найдено сейчас</span></div>'
+    + '<div class="catalog-product__topline">' + catalogStoreLogoMarkup(sid) + '<span class="catalog-source-badge">Другой вариант в этой сети</span></div>'
     + '<b>' + esc(offer.name || row.name) + '</b>'
     + (packLabel ? '<span class="catalog-product__meta">Фактическая фасовка: ' + esc(packLabel) + '</span>' : '')
     + '<span class="catalog-price-line"><strong>' + (price > 0 ? rub(price) : 'Цена не получена') + '</strong>' + (unitLine ? '<span>' + esc(unitLine) + '</span>' : '') + '</span>'
