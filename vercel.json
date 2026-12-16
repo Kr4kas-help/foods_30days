@@ -1,20 +1,29 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
-  "installCommand": "echo 'no npm dependencies'",
+  "installCommand": "npm install --no-audit --no-fund",
   "buildCommand": "node scripts/build.mjs",
   "outputDirectory": "public",
   "functions": {
     "api/prices.js": {
       "maxDuration": 20
+    },
+    "api/account.js": {
+      "maxDuration": 10
     }
   },
   "headers": [
     {
       "source": "/engine/(.*)\\.wasm",
       "headers": [
-        { "key": "Content-Type", "value": "application/wasm" },
-        { "key": "Cache-Control", "value": "public, max-age=3600" }
+        {
+          "key": "Content-Type",
+          "value": "application/wasm"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
       ]
     }
   ]
