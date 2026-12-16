@@ -293,7 +293,7 @@ test('verified egg SKU migration contains six retailer references with one guard
   for (const id of ['magnit', 'pyaterochka', 'perekrestok', 'lenta', 'auchan', 'chizhik']) assert.ok(rows.some((row) => row.includes("'" + id + "'")));
   assert.match(migration, /'kuper:3a360ee'/);
   assert.match(migration, /'kuper:e8795b9'/);
-  assert.match(migration, /'unpriced_or_unavailable'/);
+  assert.match(migration, /\"catalog_availability\":\"unpriced_or_unavailable\"/);
   assert.match(migration, /FALSE, now\(\)/);
   assert.match(migration, /'0006_verified_egg_skus'/);
   assert.doesNotMatch(migration, /INSERT INTO public\.price_observations/);

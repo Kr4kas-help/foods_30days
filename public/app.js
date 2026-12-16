@@ -1597,7 +1597,7 @@ const ACTIONS = {
     const again = document.getElementById('price-search');
     if (again && pos !== null) { again.focus(); again.setSelectionRange(pos, pos); }
   },
-  'reload-catalog'() { loadStoreCatalog(storeId(), true); },
+  'reload-catalog'() { loadStoreCatalog(storeId(), true); renderTab(); },
   'price-one'(el) {
     const id = el.dataset.id;
     const row = (MATRIX || []).find((p) => p.id === id);
