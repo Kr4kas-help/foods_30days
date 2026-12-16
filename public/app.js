@@ -69,6 +69,8 @@ let ACCOUNT_DATA = null;
 let ACCOUNT_SYNC_TIMER = null;
 let ACCOUNT_SYNC_IN_FLIGHT = false;
 let ACCOUNT_SYNC_PENDING = false;
+let ACCOUNT_SYNC_STATUS = 'idle';
+let ACCOUNT_SYNC_ERROR = '';
 
 // ---------------------------------------------------------------- utilities
 const J = (s) => { try { return JSON.parse(s); } catch { return null; } };
@@ -135,6 +137,29 @@ function syncState() {
   QUIZ_DONE = !!st.quiz_done;
   return st;
 }
+function setAccountSyncStatus(status, error = '') {
+  ACCOUNT_SYNC_STATUS = status;
+  ACCOUNT_SYNC_ERROR = status === 'error'
+    ? String(error || 'Неизвестная ошибка').slice(0, 220)
+    : '';
+
+  const message = status === 'syncing'
+    ? 'Синхронизируем данные с облаком…'
+    : status === 'synced'
+      ? 'Данные аккаунта сохранены в облаке.'
+      : status === 'error'
+        ? `Ошибка синхронизации: ${ACCOUNT_SYNC_ERROR}`
+        : 'Проверяем облачное сохранение…';
+
+  const statusNode = document.getElementById('account-sync-status');
+  if (statusNode) {
+    statusNode.textContent = message;
+    statusNode.style.color = status === 'error' ? '#b42318' : '';
+  }
+  const retryNode = document.getElementById('account-sync-retry');
+  if (retryNode) retryNode.hidden = status !== 'error';
+}
+
 function persist() {
   try {
     localStorage.setItem(LS_KEY, JSON.stringify({
@@ -149,7 +174,16 @@ async function refreshAuthSession() {
   const { data, error } = await authClient.getSession();
   if (error) throw error;
   AUTH_SESSION = data || null;
-  if (AUTH_SESSION?.user) await loadAccountData();
+  if (AUTH_SESSION?.user) {
+    try {
+      await loadAccountData();
+    } catch (syncError) {
+      setAccountSyncStatus('error', syncError?.message || 'Не удалось загрузить данные аккаунта');
+      console.warn('account data:', syncError);
+    }
+  } else {
+    setAccountSyncStatus('idle');
+  }
   return AUTH_SESSION;
 }
 
@@ -175,15 +209,27 @@ function applyCloudAppState(cloudState) {
 }
 
 async function loadAccountData() {
+  setAccountSyncStatus('syncing');
   const token = await getAccessToken();
-  if (!token) return null;
+  if (!token) throw new Error('Neon Auth не выдал токен для облачной синхронизации.');
+
   const response = await fetch('/api/account', { headers: { Authorization: `Bearer ${token}` } });
-  if (!response.ok) throw new Error(response.status === 401 ? 'Сессия истекла' : 'Не удалось загрузить данные аккаунта');
-  ACCOUNT_DATA = await response.json();
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.error || (response.status === 401
+      ? 'Сессия истекла'
+      : 'Не удалось загрузить данные аккаунта'));
+  }
+
+  ACCOUNT_DATA = payload;
   const restored = applyCloudAppState(ACCOUNT_DATA.app_state);
   // A returning user without a cloud snapshot keeps the current local state
   // and seeds it to the account, so the first device switch is lossless.
-  if (!restored) await syncAccountToServer();
+  if (!restored) {
+    await syncAccountToServer();
+  } else {
+    setAccountSyncStatus('synced');
+  }
   return ACCOUNT_DATA;
 }
 
@@ -191,7 +237,10 @@ function queueAccountSync() {
   if (!AUTH_SESSION?.user || !authClient) return;
   clearTimeout(ACCOUNT_SYNC_TIMER);
   ACCOUNT_SYNC_TIMER = setTimeout(() => {
-    syncAccountToServer().catch((error) => console.warn('account sync:', error));
+    syncAccountToServer().catch((error) => {
+      setAccountSyncStatus('error', error?.message || 'Не удалось сохранить данные');
+      console.warn('account sync:', error);
+    });
   }, 1200);
 }
 
@@ -206,11 +255,12 @@ async function syncAccountToServer() {
   }
 
   ACCOUNT_SYNC_IN_FLIGHT = true;
+  setAccountSyncStatus('syncing');
   try {
     do {
       ACCOUNT_SYNC_PENDING = false;
       const token = await getAccessToken();
-      if (!token) return;
+      if (!token) throw new Error('Neon Auth не выдал токен для облачной синхронизации.');
 
       const eaters = answer('eaters', { adults: 1, children: 0 });
       const days = parseArr(answer('days', []));
@@ -271,8 +321,15 @@ async function syncAccountToServer() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify(body),
       });
-      if (!response.ok) throw new Error('Не удалось сохранить параметры аккаунта');
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || 'Не удалось сохранить параметры аккаунта');
+      }
     } while (ACCOUNT_SYNC_PENDING);
+    setAccountSyncStatus('synced');
+  } catch (error) {
+    setAccountSyncStatus('error', error?.message || 'Не удалось сохранить данные');
+    throw error;
   } finally {
     ACCOUNT_SYNC_IN_FLIGHT = false;
   }
@@ -339,11 +396,24 @@ async function signOut() {
     await authClient.signOut();
     AUTH_SESSION = null;
     ACCOUNT_DATA = null;
+    ACCOUNT_SYNC_STATUS = 'idle';
+    ACCOUNT_SYNC_ERROR = '';
     sheetRoot.innerHTML = '';
     renderApp();
     toast('Ты вышел из аккаунта');
   } catch (error) {
     toast(error?.message || 'Не удалось выйти');
+  }
+}
+
+async function retryAccountSync() {
+  if (!AUTH_SESSION?.user) return;
+  try {
+    await loadAccountData();
+    if (ACCOUNT_SYNC_STATUS === 'synced') toast('Синхронизация завершена');
+  } catch (error) {
+    setAccountSyncStatus('error', error?.message || 'Не удалось синхронизировать данные');
+    toast('Не удалось синхронизировать данные');
   }
 }
 
@@ -1078,8 +1148,15 @@ function viewPrices() {
 function viewProfile() {
   const e = answer('eaters', { adults: 1, children: 0, servings: 1 });
   const account = AUTH_SESSION?.user;
+  const syncMessage = ACCOUNT_SYNC_STATUS === 'error'
+    ? `Ошибка синхронизации: ${esc(ACCOUNT_SYNC_ERROR)}`
+    : ACCOUNT_SYNC_STATUS === 'synced'
+      ? 'Данные аккаунта сохранены в облаке.'
+      : ACCOUNT_SYNC_STATUS === 'syncing'
+        ? 'Синхронизируем данные с облаком…'
+        : 'Проверяем облачное сохранение…';
   const accountCard = account
-    ? `<div class="card"><h2 class="h2">Аккаунт</h2><p class="sub mt12">${esc(account.name || account.email || 'Вход выполнен')}</p><p class="small muted">Настройки синхронизируются с Neon.</p><button class="btn btn--ghost btn--sm" data-act="signout">Выйти</button></div>`
+    ? `<div class="card"><h2 class="h2">Аккаунт</h2><p class="sub mt12">${esc(account.name || account.email || 'Вход выполнен')}</p><p class="small" id="account-sync-status" role="status" aria-live="polite" style="${ACCOUNT_SYNC_STATUS === 'error' ? 'color:#b42318' : ''}">${syncMessage}</p><button class="btn btn--soft btn--sm" id="account-sync-retry" data-act="sync-retry" ${ACCOUNT_SYNC_STATUS === 'error' ? '' : 'hidden'}>Повторить синхронизацию</button><button class="btn btn--ghost btn--sm" data-act="signout">Выйти</button></div>`
     : `<div class="card"><h2 class="h2">Сохрани свой прогресс</h2><p class="sub mt12">Создай аккаунт, чтобы сохранять параметры и настройки в своём аккаунте.</p><button class="btn btn--soft" data-act="auth">Войти или зарегистрироваться</button></div>`;
   const meals = parseArr(answer('meals', [])).map((m) => (MEAL[m] || [m])[0]).join(', ');
   const diet = parseArr(answer('diet', [])).map((d) => DIET_LABEL[d] || d).join(', ');
@@ -1430,6 +1507,7 @@ const ACTIONS = {
   'auth-close'(el, e) { if (el.classList.contains('sheet-back') && e.target !== el) return; sheetRoot.innerHTML = ''; },
   'auth-mode'(el) { openAuth(el.dataset.mode); },
   'auth-submit'() { submitAuth(); },
+  'sync-retry'() { retryAccountSync(); },
   signout() { signOut(); },
   restart() {
     localStorage.removeItem(LS_KEY);
