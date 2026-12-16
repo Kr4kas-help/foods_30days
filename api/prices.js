@@ -125,20 +125,7 @@ const STORES = {
   },
   pyaterochka: {
     name: 'Пятёрочка', site: 'https://5ka.ru', live: false,
-    json: [
-      (q) => `https://5ka.ru/api/v2/products/?query=${q}&limit=12`,
-      (q) => `https://5ka.ru/api/v2/special_offers/?query=${q}&limit=12`,
-    ],
-    page: (q) => `https://5ka.ru/search/?q=${q}`,
-  },
-  chizhik: {
-    name: 'Чижик', site: 'https://chizhik.club', live: false,
-    json: [], page: (q) => `https://chizhik.club/search/?q=${q}`,
-  },
-  diksi: {
-    name: 'Дикси', site: 'https://dixy.ru', live: false,
-    json: [(q) => `https://dixy.ru/ajax/listing-json.php?search=${q}&limit=12`],
-    page: (q) => `https://dixy.ru/search/?q=${q}`,
+    json: [], page: (q) => `https://5ka.ru/catalog/?q=${q}`,
   },
   perekrestok: {
     name: 'Перекрёсток', site: 'https://www.perekrestok.ru', live: false,
@@ -149,39 +136,18 @@ const STORES = {
     json: [], page: (q) => `https://lenta.com/search/?text=${q}`,
   },
   auchan: {
-    name: 'Ашан', site: 'https://www.auchan.ru', search: auchanSearch, live: false,
+    name: 'Ашан', site: 'https://www.auchan.ru', live: false,
     json: [], page: (q) => `https://www.auchan.ru/search/?text=${q}`,
   },
-  vkusvill: {
-    name: 'ВкусВилл', site: 'https://vkusvill.ru', search: vkusvillSearch, parallel: 6,
-    json: [], page: (q) => `https://vkusvill.ru/search/?q=${q}`,
-  },
-  svetofor: {
-    name: 'Светофор', site: 'https://svetoforonline.ru', live: false,
-    json: [], page: (q) => `https://svetoforonline.ru/search/?q=${q}`,
-  },
-  verniy: {
-    name: 'Верный', site: 'https://verno-info.ru', live: false,
-    json: [], page: (q) => `https://verno-info.ru/search/?q=${q}`,
-  },
-  monetka: {
-    name: 'Монетка', site: 'https://www.monetka.ru', live: false,
-    json: [], page: (q) => `https://www.monetka.ru/search/?q=${q}`,
-  },
-  okei: {
-    name: 'Окей', site: 'https://www.okeydostavka.ru', live: false,
-    json: [], page: (q) => `https://www.okeydostavka.ru/search/?text=${q}`,
-  },
-  globus: {
-    name: 'Глобус', site: 'https://www.globus.ru', search: globusSearch, live: false,
-    json: [], page: (q) => `https://www.globus.ru/search?q=${q}`,
+  chizhik: {
+    name: 'Чижик', site: 'https://chizhik.club', live: false,
+    json: [], page: (q) => `https://chizhik.club/search/?q=${q}`,
   },
 };
 
 const PROBE_HOSTS = new Set([
-  'magnit.ru', '5ka.ru', 'chizhik.club', 'app.chizhik.club', 'dixy.ru', 'www.perekrestok.ru', 'lenta.com',
-  'www.auchan.ru', 'vkusvill.ru', 'mcp.vkusvill.ru', 'svetoforonline.ru', 'verno-info.ru', 'verno-dostavka.ru',
-  'www.monetka.ru', 'www.okeydostavka.ru', 'www.globus.ru', 'online.globus.ru',
+  'magnit.ru', '5ka.ru', '5d.5ka.ru', 'chizhik.club', 'app.chizhik.club',
+  'perekrestok.ru', 'www.perekrestok.ru', 'lenta.com', 'www.lenta.com', 'www.auchan.ru',
 ]);
 
 // ----------------------------------------------------------------- helpers

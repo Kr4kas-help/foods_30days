@@ -131,6 +131,25 @@ function familyFactor() {
 function syncState() {
   const st = J(eng.state()) || {};
   ANS = st.answers || {};
+  const allowedStoreIds = new Set((META?.stores || []).map((store) => store.id));
+  const selectedStore = answer('store', 'magnit');
+  if (allowedStoreIds.size && !allowedStoreIds.has(selectedStore)) {
+    const storeStepIndex = (META.steps || []).findIndex((step) => step.id === 'store');
+    if (storeStepIndex >= 0) {
+      eng.set_value(storeStepIndex, JSON.stringify('magnit'));
+      const updated = J(eng.state()) || {};
+      Object.assign(st, updated);
+      ANS = st.answers || ANS;
+    }
+  }
+  if (PLAN && typeof PLAN === 'object' && allowedStoreIds.size) {
+    const nextPlan = { ...PLAN };
+    if (!allowedStoreIds.has(nextPlan.store_id)) nextPlan.store_id = 'magnit';
+    if (Array.isArray(nextPlan.compare)) {
+      nextPlan.compare = nextPlan.compare.filter((store) => allowedStoreIds.has(store.store_id));
+    }
+    PLAN = nextPlan;
+  }
   LIKED = new Set(st.liked || []);
   REJECTED = new Set(st.rejected || []);
   PLUS = !!st.plus;
@@ -767,7 +786,7 @@ function viewPlan() {
       </div>
       ${diff > 1 ? `
         <button class="card row between" data-act="tab" data-tab="prices" style="text-align:left">
-          <span class="grow"><b>В «${esc(best.name)}» эта корзина на ${rub(diff)} дешевле</b><br><span class="small muted">Сравнение по 13 сетям →</span></span>
+          <span class="grow"><b>В «${esc(best.name)}» эта корзина на ${rub(diff)} дешевле</b><br><span class="small muted">Сравнение по 6 сетям →</span></span>
           <span>🏷️</span>
         </button>` : ''}
       ${[...byDay.entries()].map(([day, entries]) => {
@@ -1100,7 +1119,7 @@ function viewPrices() {
   return `
     <section class="prices">
       <div class="card">
-        <h1 class="h2">Анализ цен · 13 сетей</h1>
+        <h1 class="h2">Анализ цен · 6 сетей</h1>
         <p class="sub">Текущая цена каждого продукта в выбранном магазине и сравнение по остальным сетям.</p>
         ${p ? `
           <div class="compare mt12">

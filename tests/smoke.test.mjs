@@ -169,3 +169,52 @@ test('README reflects the current Neon-backed architecture', () => {
   assert.match(readme, /Node\.js 20/);
   assert.doesNotMatch(readme, /прикладная схема public пока отсутствует/i);
 });
+
+test('the engine exposes exactly the six agreed store chains in plan order', () => {
+  const source = read('src/data.rs');
+  const block = source.match(/pub fn stores\(\) -> Vec<Store> \{[\s\S]*?\n\}/)?.[0] || '';
+  const ids = [...block.matchAll(/Store\s*\{\s*id:\s*"([a-z]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(ids, ['magnit', 'pyaterochka', 'perekrestok', 'lenta', 'auchan', 'chizhik']);
+});
+
+test('restoring an account migrates retired store ids to Magnit', () => {
+  const source = read('src/lib.rs');
+  assert.match(source, /selected_store\.as_deref\(\)\.is_some_and/);
+  assert.match(source, /app\.answers\.insert\("store"\.to_string\(\), "\\\"magnit\\\""\.to_string\(\)\)/);
+});
+
+test('the price API only exposes the six agreed chains and does not claim unverified live prices', () => {
+  const api = read('api/prices.js');
+  const block = api.match(/const STORES = \{([\s\S]*?)\n\};/)?.[1] || '';
+  const ids = [...block.matchAll(/^  ([a-z]+): \{/gm)].map((match) => match[1]);
+  assert.deepEqual(ids, ['magnit', 'pyaterochka', 'perekrestok', 'lenta', 'auchan', 'chizhik']);
+  for (const id of ['pyaterochka', 'perekrestok', 'lenta', 'auchan', 'chizhik']) {
+    assert.match(block, new RegExp(id + ': \\{[\\s\\S]*?live: false'));
+  }
+  assert.match(api, /const PROBE_HOSTS = new Set/);
+});
+
+test('database migration enables six chains and preserves legacy rows', () => {
+  const migration = read('db/migrations/0003_six_store_chains.sql');
+  assert.match(migration, /SET is_enabled = id IN \('magnit', 'pyaterochka', 'perekrestok', 'lenta', 'auchan', 'chizhik'\)/);
+  assert.match(migration, /website_url = CASE id/);
+  assert.match(migration, /price_support_status = CASE id/);
+  assert.match(migration, /'0003_six_store_chains'/);
+  assert.doesNotMatch(migration, /\bDELETE\b|\bDROP\s+(TABLE|SCHEMA)\b/i);
+});
+
+test('frontend hides retired chains from price comparisons and labels six networks', () => {
+  const app = read('public/app.js');
+  assert.match(app, /Анализ цен · 6 сетей/);
+  assert.match(app, /Сравнение по 6 сетям/);
+  assert.match(app, /nextPlan\.compare = nextPlan\.compare\.filter/);
+  assert.doesNotMatch(app, /13 сетей/);
+});
+
+test('main branch source changes trigger a fresh Rust/WASM artifact commit', () => {
+  const workflow = read('.github/workflows/engine.yml');
+  assert.match(workflow, /branches:[\s\S]*- "main"/);
+  assert.match(workflow, /refs\/heads\/main/);
+  assert.match(workflow, /GITHUB_REF_NAME/);
+  assert.match(workflow, /cargo build --release --target wasm32-unknown-unknown/);
+});

@@ -8,17 +8,10 @@ pub fn stores() -> Vec<Store> {
     vec![
         Store { id: "magnit".into(), name: "Магнит".into(), color: "#E3122B".into(), factor: 0.97 },
         Store { id: "pyaterochka".into(), name: "Пятёрочка".into(), color: "#F36C21".into(), factor: 1.00 },
-        Store { id: "chizhik".into(), name: "Чижик".into(), color: "#1AA3A3".into(), factor: 0.92 },
-        Store { id: "diksi".into(), name: "Дикси".into(), color: "#7A3FB0".into(), factor: 1.03 },
         Store { id: "perekrestok".into(), name: "Перекрёсток".into(), color: "#E4002B".into(), factor: 1.08 },
         Store { id: "lenta".into(), name: "Лента".into(), color: "#ED1C24".into(), factor: 1.02 },
         Store { id: "auchan".into(), name: "Ашан".into(), color: "#E2001A".into(), factor: 0.95 },
-        Store { id: "vkusvill".into(), name: "ВкусВилл".into(), color: "#2E7D32".into(), factor: 1.18 },
-        Store { id: "svetofor".into(), name: "Светофор".into(), color: "#FFD200".into(), factor: 0.88 },
-        Store { id: "verniy".into(), name: "Верный".into(), color: "#0061A8".into(), factor: 0.99 },
-        Store { id: "monetka".into(), name: "Монетка".into(), color: "#C8102E".into(), factor: 0.93 },
-        Store { id: "okei".into(), name: "Окей".into(), color: "#009CDE".into(), factor: 1.01 },
-        Store { id: "globus".into(), name: "Глобус".into(), color: "#005BAC".into(), factor: 1.05 },
+        Store { id: "chizhik".into(), name: "Чижик".into(), color: "#1AA3A3".into(), factor: 0.92 },
     ]
 }
 

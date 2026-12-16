@@ -521,6 +521,13 @@ pub fn restore(json: &str) -> String {
             if let Some(b) = v.get("plus").and_then(|x| x.as_bool()) {
                 app.plus = b;
             }
+            // Migrate saved answers from retired store chains to the current six.
+            let selected_store = app.answers.get("store").map(|raw| {
+                serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.trim_matches('"').to_string())
+            });
+            if selected_store.as_deref().is_some_and(|id| !data::stores().iter().any(|store| store.id == id)) {
+                app.answers.insert("store".to_string(), "\"magnit\"".to_string());
+            }
         }
         to_json(&step_state(&app))
     })

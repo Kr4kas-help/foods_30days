@@ -3,6 +3,7 @@ name: engine
 on:
   push:
     branches:
+      - "main"
       - arena/40c443f9-foods-30days
   pull_request:
   workflow_dispatch:
@@ -62,7 +63,7 @@ jobs:
       # deployed (and previewed) without a Rust toolchain; this step refreshes
       # it whenever src/ changes. [skip ci] keeps it from looping.
       - name: Commit engine artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/arena/40c443f9-foods-30days'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/arena/40c443f9-foods-30days')
         run: |
           set -euo pipefail
           if [ -z "$(git status --porcelain public/engine)" ]; then
@@ -73,4 +74,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add public/engine
           git commit -m "chore: пересобран движок WASM [skip ci]"
-          git push origin "HEAD:arena/40c443f9-foods-30days"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
