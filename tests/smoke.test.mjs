@@ -225,7 +225,7 @@ test('canonical catalog migration seeds 58 ingredient references without inventi
   assert.equal(rows.length, 58);
   assert.match(migration, /'0004_canonical_product_registry'/);
   assert.match(migration, /'canonical_ingredient'/);
-  assert.match(migration, /'sku_verified', false/);
+  assert.match(migration, /\"sku_verified\":false/);
   assert.match(migration, /UPDATE public\.recipe_ingredients/);
   assert.doesNotMatch(migration, /INSERT INTO public\.store_products|INSERT INTO public\.price_observations/);
 });
